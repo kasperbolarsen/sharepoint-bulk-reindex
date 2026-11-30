@@ -1,0 +1,4 @@
+src/functions/local.settings.json
+src/functions/Modules/
+infra/parameters/local.bicepparam
+*.zip

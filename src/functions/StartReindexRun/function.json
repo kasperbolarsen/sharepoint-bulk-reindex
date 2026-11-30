@@ -1,0 +1,24 @@
+{
+  "bindings": [
+    {
+      "name": "Request",
+      "type": "httpTrigger",
+      "direction": "in",
+      "authLevel": "function",
+      "methods": ["post"],
+      "route": "reindex-runs"
+    },
+    {
+      "name": "Response",
+      "type": "http",
+      "direction": "out"
+    },
+    {
+      "name": "SitesToReindex",
+      "type": "queue",
+      "direction": "out",
+      "queueName": "reindex-sites",
+      "connection": "ReindexQueue"
+    }
+  ]
+}
