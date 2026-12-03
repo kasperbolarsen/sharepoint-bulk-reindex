@@ -81,11 +81,50 @@ function Get-ReindexSiteKey {
     return [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
 }
 
+function Get-ReindexTargetKey {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string] $SiteUrl, [string] $WebUrl, [string] $ListId)
+
+    if ([string]::IsNullOrWhiteSpace($ListId)) { return Get-ReindexSiteKey $SiteUrl }
+    $id = [guid]::Empty
+    if (-not [guid]::TryParse($ListId, [ref]$id) -or $id -eq [guid]::Empty -or
+        [string]::IsNullOrWhiteSpace($WebUrl)) {
+        throw 'A list target requires an owning web URL and a nonempty list GUID.'
+    }
+    $value = "$($WebUrl.TrimEnd('/').ToLowerInvariant())|$($id.ToString())"
+    return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($value))).ToLowerInvariant()
+}
+
+function Get-ReindexLibraryMetadata {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] $List, [Parameter(Mandatory)][string] $WebUrl)
+
+    $title = [string]$List.Title
+    $path = [string]$List.RootFolder.ServerRelativeUrl
+    if ([string]::IsNullOrWhiteSpace($title) -or [string]::IsNullOrWhiteSpace($path) -or
+        -not $path.StartsWith('/') -or $path.StartsWith('//') -or $path.Contains('\')) {
+        throw 'List metadata is missing a title or valid server-relative library URL.'
+    }
+    $web = [uri]$WebUrl
+    $encodedPath = ($path.Split('/') | ForEach-Object { [uri]::EscapeDataString($_) }) -join '/'
+    $url = [uri]::new($web.GetLeftPart([UriPartial]::Authority) + $encodedPath)
+    if (-not $url.AbsoluteUri.StartsWith($web.AbsoluteUri.TrimEnd('/') + '/', [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'List metadata returned a library URL outside its owning web.'
+    }
+    return @{ LibraryTitle = $title; LibraryUrl = $url.AbsoluteUri }
+}
+
+function ConvertTo-ReindexCsvCell {
+    param([string] $Value)
+    if ($Value -match '^\s*[=+\-@]' -or $Value -match '^[\t\r\n]') { return "'$Value" }
+    return $Value
+}
+
 function Get-ReindexRunTransition {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
-        [ValidateSet('Running', 'Paused', 'Stopped', 'Completed', 'Failed')]
+        [ValidateSet('Requested', 'Discovering', 'Running', 'Paused', 'Stopped', 'Completed', 'Failed')]
         [string] $CurrentStatus,
 
         [Parameter(Mandatory)]
@@ -96,10 +135,26 @@ function Get-ReindexRunTransition {
     switch ("$CurrentStatus/$Action") {
         'Running/Pause' { return 'Paused' }
         'Paused/Resume' { return 'Running' }
-        'Running/Stop' { return 'Stopped' }
-        'Paused/Stop' { return 'Stopped' }
+        { $_ -in @('Requested/Stop', 'Discovering/Stop', 'Running/Stop', 'Paused/Stop') } { return 'Stopped' }
         default { throw "Cannot $Action a run in state $CurrentStatus." }
     }
+}
+
+function Get-ReindexSiteCandidates {
+    <#
+    Returns the URLs that could be the site collection containing a library or
+    folder URL, most specific first, so each can be checked with an exact lookup.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string] $Destination)
+
+    $uri = [uri]$Destination
+    $segments = @($uri.AbsolutePath.Trim('/').Split('/') | Where-Object { $_ })
+    $root = "$($uri.Scheme)://$($uri.Host)"
+    $candidates = for ($count = $segments.Count - 1; $count -ge 1; $count--) {
+        "$root/$($segments[0..($count - 1)] -join '/')"
+    }
+    return @($candidates) + "$root/"
 }
 
 function Get-ReindexFailureKind {
@@ -219,4 +274,4 @@ function Get-ReindexReportDestination {
     return $uri.AbsoluteUri.TrimEnd('/')
 }
 
-Export-ModuleMember -Function Get-ReindexSiteSelection, Get-ReindexSiteKey, Get-ReindexRunTransition, Get-ReindexFailureKind, Get-ReindexSiteDisposition, Get-ReindexErrorInfo, Get-ReindexRetryTime, Get-ReindexReportDestination
+Export-ModuleMember -Function Get-ReindexSiteSelection, Get-ReindexSiteKey, Get-ReindexTargetKey, Get-ReindexLibraryMetadata, ConvertTo-ReindexCsvCell, Get-ReindexRunTransition, Get-ReindexSiteCandidates, Get-ReindexFailureKind, Get-ReindexSiteDisposition, Get-ReindexErrorInfo, Get-ReindexRetryTime, Get-ReindexReportDestination

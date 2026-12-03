@@ -55,62 +55,22 @@ function Invoke-ReindexQueueRequest {
     return Invoke-RestMethod @parameters
 }
 
-function Receive-ReindexQueueMessage {
+function Send-ReindexQueueMessage {
+    <#
+    Adds a message and returns only after the queue service confirms it, unlike
+    an output binding whose delivery happens after the function returns.
+    #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)][hashtable] $Client)
+    param(
+        [Parameter(Mandatory)][hashtable] $Client,
+        [Parameter(Mandatory)][ValidatePattern('^[a-z0-9-]{3,63}$')][string] $Queue,
+        [Parameter(Mandatory)][string] $Text
+    )
 
-    $response = Invoke-ReindexQueueRequest -Client $Client -Method GET `
-        -Path 'reindex-sites/messages?numofmessages=1&visibilitytimeout=600'
-    $xml = if ($response -is [xml]) {
-        $response
-    } else {
-        [xml] ([string] $response).TrimStart([char] 0xFEFF)
-    }
-    $node = $xml.SelectSingleNode('/QueueMessagesList/QueueMessage')
-    if ($null -eq $node) {
-        if ($null -eq $xml.SelectSingleNode('/QueueMessagesList')) {
-            throw 'Queue service returned an unexpected response.'
-        }
-        return $null
-    }
-    $dequeueCount = 0
-    if ([string]::IsNullOrWhiteSpace([string] $node.MessageId) -or
-        [string]::IsNullOrWhiteSpace([string] $node.PopReceipt) -or
-        -not [int]::TryParse([string] $node.DequeueCount, [ref] $dequeueCount) -or $dequeueCount -lt 1) {
-        throw 'Queue service returned invalid message metadata.'
-    }
-    return @{
-        MessageId = [string] $node.MessageId
-        PopReceipt = [string] $node.PopReceipt
-        DequeueCount = $dequeueCount
-        EncodedText = [string] $node.MessageText
-    }
+    # The Functions host decodes queue triggers as base64 (host.json messageEncoding).
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Text))
+    Invoke-ReindexQueueRequest -Client $Client -Method POST -Path "$Queue/messages" `
+        -Body "<QueueMessage><MessageText>$encoded</MessageText></QueueMessage>" | Out-Null
 }
 
-function Remove-ReindexQueueMessage {
-    [CmdletBinding()]
-    param([Parameter(Mandatory)][hashtable] $Client, [Parameter(Mandatory)][hashtable] $Message)
-
-    $id = [uri]::EscapeDataString($Message.MessageId)
-    $receipt = [uri]::EscapeDataString($Message.PopReceipt)
-    Invoke-ReindexQueueRequest -Client $Client -Method DELETE `
-        -Path "reindex-sites/messages/$id`?popreceipt=$receipt" | Out-Null
-}
-
-function Copy-ReindexQueueMessageToPoison {
-    [CmdletBinding()]
-    param([Parameter(Mandatory)][hashtable] $Client, [Parameter(Mandatory)][hashtable] $Message)
-
-    $text = [System.Security.SecurityElement]::Escape($Message.EncodedText)
-    Invoke-ReindexQueueRequest -Client $Client -Method POST -Path 'reindex-sites-poison/messages?messagettl=-1' `
-        -Body "<QueueMessage><MessageText>$text</MessageText></QueueMessage>" | Out-Null
-}
-
-function Move-ReindexQueueMessageToPoison {
-    [CmdletBinding()]
-    param([Parameter(Mandatory)][hashtable] $Client, [Parameter(Mandatory)][hashtable] $Message)
-    Copy-ReindexQueueMessageToPoison -Client $Client -Message $Message
-    Remove-ReindexQueueMessage -Client $Client -Message $Message
-}
-
-Export-ModuleMember -Function New-ReindexQueueClient, Receive-ReindexQueueMessage, Remove-ReindexQueueMessage, Copy-ReindexQueueMessageToPoison, Move-ReindexQueueMessageToPoison
+Export-ModuleMember -Function New-ReindexQueueClient, Send-ReindexQueueMessage

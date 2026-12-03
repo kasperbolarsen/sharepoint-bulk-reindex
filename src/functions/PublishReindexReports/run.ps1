@@ -5,7 +5,9 @@ Updates CSV and downloadable HTML reports in the configured SharePoint destinati
 .DESCRIPTION
 Runs every five minutes on a monitored UTC timer. Reads Table-backed run/site
 progress and publishes changed snapshots without requesting any reindexing.
-Preparing runs are owned by StartReindexRun, which creates their initial reports.
+Requested runs are owned by StartReindexRun, which creates their initial reports.
+Runs over 5,000 sites publish at most every 30 minutes because each publication
+reads every site record; run status changes and smaller runs publish promptly.
 No public HTTP report endpoint is exposed.
 
 .NOTES
@@ -38,7 +40,7 @@ try {
     $runs = @(Get-ReindexTableEntities -Client $client -Table ReindexRuns -Filter "PartitionKey eq 'Run'")
     $errors = [Collections.Generic.List[Exception]]::new()
     foreach ($run in $runs) {
-        if ($run.ProducerStatus -eq 'Preparing' -or $run.ReportVersion -eq $run.ReportPublishedVersion) { continue }
+        if (-not (Test-ReindexReportDue -Run $run)) { continue }
         try {
             Publish-ReindexReport -Client $client -Run $run
             Write-Information "Run $($run.RowKey) reports published to $($run.ReportDestinationUrl)."

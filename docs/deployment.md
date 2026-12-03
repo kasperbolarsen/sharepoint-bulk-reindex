@@ -267,6 +267,139 @@ administrator modules with the Function App.
 References: [SharePoint admin API authorization](https://learn.microsoft.com/sharepoint/dev/sp-add-ins/sharepoint-admin-apis-authentication-and-authorization)
 and [PnP managed identities](https://pnp.github.io/powershell/articles/azurefunctions.html).
 
+## Search-selected runs (redesign)
+
+The asynchronous redesign adds list/library-level search selection. Its
+infrastructure and code have been deployed to the test environment, with all
+five functions disabled and `REINDEX_TEST_MODE=true`. Both discovery queues,
+all three tables, function registration and host readiness were verified.
+Search-only CSV preview has returned HTTP 200 without creating a run.
+The shared preview/full-run search pager is deployed, and its preview returned
+HTTP 200 with the same two list IDs as the previously verified preview.
+No search-based reindex run has been executed there yet. The 124 focused checks pass;
+69 legacy redesign test failures remain unresolved.
+The numbered preview instructions below describe the earlier site-queue
+implementation. Do not mix the new function code with that older infrastructure.
+
+The new flow requires `reindex-discovery`, `reindex-discovery-poison`,
+`ReindexWork`, and the `DiscoverReindexSites` function in addition to the worker
+and report publisher. Deploy infrastructure and function code separately.
+Keep `REINDEX_TEST_MODE=true` for the first validation run. Enable
+`StartReindexRun`, `DiscoverReindexSites`, `ProcessReindexSite`, and
+`PublishReindexReports` explicitly using their `AzureWebJobs.<name>.Disabled`
+settings; the infrastructure defaults disable them.
+
+Use this JSON body with the existing function-key-protected
+`POST /api/reindex-runs` endpoint:
+
+```json
+{
+  "ReportDestinationUrl": "https://contoso.sharepoint.com/sites/portal/Shared%20Documents",
+  "SearchQuery": "RefinableString08:*",
+  "CollapseSpecification": "ListId:1"
+}
+```
+
+The start returns `202`, `TargetType=List`, the run ID and both report URLs before
+discovery finishes. It saves the criteria on the run and searches through a
+managed-identity connection to the configured tenant root, just like preview.
+Both paths use the same REST requests and pager; the report destination does not
+change search context or scope. The full run no longer rewrites the query with
+`IndexDocId` or adds DocId sorting. It still validates and deduplicates list
+identities and applies site safety filters after search.
+Supply both search properties as nonempty strings or omit both for site-level
+discovery. Invalid input returns `400`.
+
+### Search-only CSV preview
+
+**The REST preview with 50-row collapsed pages is deployed and verified; no
+infrastructure change was required.** The example below returned HTTP 200 with
+two rows, one per matching list ID, using managed identity. Both IDs match the
+earlier 37-row uncollapsed comparison. Large-page requests were observed to
+bypass collapse; the smaller pages preserve the server's collapsed response
+without extra deduplication.
+After validation, all five functions were disabled again and
+`REINDEX_TEST_MODE=true` was retained.
+
+Enable only `StartReindexRun` for a query-checking preview. The discovery,
+worker and publisher can remain disabled. Use this body:
+
+```json
+{
+  "SearchQuery": "RefinableString08:*",
+  "CollapseSpecification": "ListId:1",
+  "PreviewMode": true
+}
+```
+
+`CollapseSpecification` is optional and `ReportDestinationUrl` is not required.
+The start queries through a managed-identity connection to the configured tenant
+root site and returns `200`, `Content-Type: text/csv`, and
+`Content-Disposition: attachment; filename="search-preview.csv"`.
+`X-Reindex-Result-Count` gives the returned row count.
+The request uses `/_api/search/postquery`, the Local SharePoint Results source
+and Modern Search client properties. `Querytext` is empty and `QueryTemplate`
+contains `{searchTerms} <SearchQuery>`. Page-specific user, culture and time-zone
+settings are not copied from a web part; the configured root connection is used.
+Save the response locally, keeping the function key in memory:
+
+```powershell
+$functionKey = Read-Host 'Paste the StartReindexRun function key' -MaskInput
+$body = @{
+    SearchQuery = 'RefinableString08:*'
+    CollapseSpecification = 'ListId:1'
+    PreviewMode = $true
+} | ConvertTo-Json
+try {
+    Invoke-WebRequest -Method Post `
+        -Uri "https://$functionAppName.azurewebsites.net/api/reindex-runs" `
+        -Headers @{ 'x-functions-key' = $functionKey } -ContentType 'application/json' `
+        -Body $body -OutFile .\search-preview.csv -ErrorAction Stop
+} finally {
+    $functionKey = $null
+}
+```
+
+The CSV contains `Title`, `Path`, `SPSiteUrl`, `SPWebUrl`, `ListId`, and `DocId`
+from each search result. It applies no additional grouping, deduplication,
+allowlist filters, site-state checks or library metadata lookups. `Title` and
+`Path` may refer to a matching document. CSV formulas are neutralized.
+No run, table updates, queue messages, report files or reindex requests are
+created, and no app settings are changed.
+
+Pagination keeps the query and collapse specification unchanged and uses
+SharePoint's default ordering. Collapsed searches in both modes use 50-row pages to avoid the
+observed large-page collapse issue; previews without collapse use 500.
+`StartRow` advances by the selected page size until an empty page, including
+after short collapsed pages. SharePoint caps `StartRow` at 50,000 in both modes;
+exceeding it fails before returning CSV or registering any work. Full discovery
+does not switch to a different query to bypass that limit. Tenant-wide site
+discovery without search criteria is unaffected. Large previews
+can also exceed Azure's 230-second HTTP response timeout. Results can change
+during paging.
+
+`PreviewMode` must be a JSON boolean; strings such as `"true"` return `400`.
+False or omission selects the ordinary asynchronous run flow, where
+`REINDEX_TEST_MODE=true` still prevents reindex requests. To reindex after review,
+start a new ordinary run with the report destination and search criteria;
+the query is executed again, so the selection may differ.
+
+### Run reports and verification
+
+Confirm the reports show the intended `LibraryTitle`, clickable `LibraryUrl`,
+`WebUrl` and `ListId` with `Preview`
+outcomes before considering live processing. The existing site regex filters
+and maximum distinct-site count still apply. Search only discovers indexed,
+permission-visible content, and repeated results across pages are deduplicated.
+Lists in subwebs are reindexed on their owning web. Missing lists are skipped;
+read-only, archived and inaccessible site safeguards still apply.
+Reports count targets separately from site collections, with one target per
+list/library for search runs. `REINDEX_SITES_PER_TICK` retains its setting name
+but now caps targets per tick.
+Dry-run HTML lists up to 500 matched targets; download CSV for the complete
+selection. Missing or inaccessible libraries have explicit skip/error outcomes
+and may not have resolved names or URLs.
+
 ## 7. Verify with a one-site preview
 
 Return to your original deployment terminal. Enable discovery only:

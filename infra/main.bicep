@@ -18,7 +18,7 @@ param alertEmail string
 @maxLength(36)
 param queueReaderObjectId string
 
-@description('Six-field NCRONTAB schedule for processing one queued site, in UTC.')
+@description('Six-field NCRONTAB schedule for worker ticks, in UTC.')
 param processingSchedule string = '0 * * * * *'
 
 @description('SharePoint tenant host, for example contoso.sharepoint.com.')
@@ -36,6 +36,16 @@ param siteExcludePattern string = ''
 @description('Maximum number of sites that a run may select.')
 @minValue(1)
 param maxSites int = 100
+
+@description('Maximum sites the worker starts per tick. Start with 1 and increase cautiously to avoid SharePoint throttling.')
+@minValue(1)
+@maxValue(100)
+param sitesPerTick int = 1
+
+@description('Seconds after which a worker tick starts no further sites. Keep below the tick interval.')
+@minValue(10)
+@maxValue(240)
+param tickBudgetSeconds int = 45
 
 var suffix = uniqueString(resourceGroup().id, functionAppName)
 var deploymentContainerName = 'function-deployments'
@@ -76,11 +86,11 @@ resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
 
   resource queues 'queueServices' = {
     name: 'default'
-    resource work 'queues' = {
-      name: 'reindex-sites'
+    resource discovery 'queues' = {
+      name: 'reindex-discovery'
     }
-    resource poison 'queues' = {
-      name: 'reindex-sites-poison'
+    resource discoveryPoison 'queues' = {
+      name: 'reindex-discovery-poison'
     }
   }
 
@@ -91,6 +101,9 @@ resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
     }
     resource sites 'tables' = {
       name: 'ReindexSites'
+    }
+    resource work 'tables' = {
+      name: 'ReindexWork'
     }
   }
 }
@@ -221,8 +234,12 @@ resource app 'Microsoft.Web/sites@2024-04-01' = {
       REINDEX_SITE_EXCLUDE_PATTERN: siteExcludePattern
       REINDEX_MAX_SITES: string(maxSites)
       REINDEX_PROCESSING_SCHEDULE: processingSchedule
+      REINDEX_SITES_PER_TICK: string(sitesPerTick)
+      REINDEX_TICK_BUDGET_SECONDS: string(tickBudgetSeconds)
       REINDEX_TEST_MODE: 'true'
       'AzureWebJobs.StartReindexRun.Disabled': 'true'
+      'AzureWebJobs.DiscoverReindexSites.Disabled': 'true'
+      'AzureWebJobs.ControlReindexRun.Disabled': 'true'
       'AzureWebJobs.ProcessReindexSite.Disabled': 'true'
       'AzureWebJobs.PublishReindexReports.Disabled': 'true'
     }

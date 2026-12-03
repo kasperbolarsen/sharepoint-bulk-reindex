@@ -2,6 +2,29 @@ BeforeAll {
     Import-Module "$PSScriptRoot\..\..\src\functions\Shared\Reindex.Core.psm1" -Force
 }
 
+Describe 'Library preview metadata' {
+    It 'builds a clickable library URL from the owning web and root folder, including special characters' {
+        $metadata = Get-ReindexLibraryMetadata -WebUrl 'https://contoso.sharepoint.com/sites/a/sub' -List @{
+            Title = 'Project documents'
+            RootFolder = @{ ServerRelativeUrl = '/sites/a/sub/Project documents #1' }
+        }
+        $metadata.LibraryTitle | Should -Be 'Project documents'
+        $metadata.LibraryUrl | Should -Be 'https://contoso.sharepoint.com/sites/a/sub/Project%20documents%20%231'
+    }
+
+    It 'does not return success-shaped metadata for missing or unsafe folder paths' -ForEach @(
+        @{ Path = '' }
+        @{ Path = 'https://evil.example/library' }
+        @{ Path = '//evil.example/library' }
+        @{ Path = '/sites/a/other/Documents' }
+        @{ Path = '/sites/a/sub/../other/Documents' }
+    ) {
+        { Get-ReindexLibraryMetadata -WebUrl 'https://contoso.sharepoint.com/sites/a/sub' -List @{
+            Title = 'Documents'; RootFolder = @{ ServerRelativeUrl = $Path }
+        } } | Should -Throw
+    }
+}
+
 Describe 'Site selection' {
     It 'applies inclusion and exclusion and removes duplicate URLs' {
         $sites = @(

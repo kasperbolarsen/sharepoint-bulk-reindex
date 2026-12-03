@@ -2,19 +2,39 @@ Set-StrictMode -Version Latest
 Import-Module "$PSScriptRoot\Reindex.Core.psm1" -ErrorAction Stop
 Import-Module "$PSScriptRoot\Reindex.Store.psm1" -ErrorAction Stop
 
-function Get-ReindexReportSite {
-    [CmdletBinding()]
-    param([Parameter(Mandatory)][string] $Destination, [Parameter(Mandatory)][object[]] $Sites)
+$script:HtmlRowLimit = 500
+$script:LargeRunSites = 5000
+$script:LargeRunInterval = [TimeSpan]::FromMinutes(30)
 
-    $candidates = @($Sites | Where-Object {
-        $_.Template -ne 'RedirectSite#0' -and
-        $Destination.StartsWith(([string]$_.Url).TrimEnd('/') + '/', [StringComparison]::OrdinalIgnoreCase)
-    } | Sort-Object { ([string]$_.Url).Length } -Descending)
-    if ($candidates.Count -eq 0) { throw 'Report destination does not belong to a discovered site collection.' }
-    $site = $candidates[0]
-    $state = Get-ReindexSiteDisposition -Site $site -RequestedUrl $site.Url
-    if ($state -ne 'Eligible') { throw "Report destination site is not writable: $state." }
-    return ([string]$site.Url).TrimEnd('/')
+function Get-ReindexReportSite {
+    <#
+    Finds the site collection containing the destination with exact URL lookups,
+    so the tenant never has to be enumerated before a run starts.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string] $Destination, [Parameter(Mandatory)] $Connection)
+
+    foreach ($candidate in (Get-ReindexSiteCandidates -Destination $Destination)) {
+        $filter = "Url -eq '$($candidate.Replace("'", "''"))'"
+        $sites = @(Get-PnPTenantSite -Filter $filter -Detailed -Connection $Connection -ErrorAction Stop |
+            Where-Object { (Get-ReindexSiteKey $_.Url) -eq (Get-ReindexSiteKey $candidate) })
+        if ($sites.Count -eq 0) { continue }
+        if ($sites.Count -gt 1) { throw 'Report destination site lookup returned more than one site.' }
+        $state = Get-ReindexSiteDisposition -Site $sites[0] -RequestedUrl $sites[0].Url
+        if ($state -ne 'Eligible') { throw [ArgumentException]::new("Report destination site is not writable: $state.") }
+        return ([string]$sites[0].Url).TrimEnd('/')
+    }
+    throw [ArgumentException]::new('Report destination does not belong to a site collection in the tenant.')
+}
+
+function Get-ReindexReportStatus {
+    param([Parameter(Mandatory)][hashtable] $Run, [int] $FailedSites = 0)
+    switch ([string]$Run.Status) {
+        { $_ -in @('Requested', 'Discovering') } { return 'Discovering' }
+        { $_ -in @('Running', 'Paused', 'Stopped', 'Failed') } { return $_ }
+        'Completed' { if ($FailedSites -gt 0) { return 'CompletedWithFailures' } return 'Completed' }
+        default { throw "Unknown run status: $($Run.Status)" }
+    }
 }
 
 function Get-ReindexReportSnapshot {
@@ -26,36 +46,52 @@ function Get-ReindexReportSnapshot {
 
     $counts = @{ Pending = 0; Processing = 0; RequestAccepted = 0; Skipped = 0; Failed = 0; Preview = 0 }
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $siteKeys = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($site in $Sites) {
         if (-not $counts.ContainsKey([string]$site.Status)) { throw "Unknown site progress status: $($site.Status)" }
-        if (-not $seen.Add((Get-ReindexSiteKey $site.SiteUrl))) { throw 'Report contains duplicate site records.' }
+        $listId = Get-ReindexField $site ListId
+        if ((Get-ReindexField $site TargetType) -eq 'List' -and -not $listId) {
+            throw 'Report contains a list target without a ListId.'
+        }
+        $key = Get-ReindexTargetKey -SiteUrl $site.SiteUrl -WebUrl (Get-ReindexField $site WebUrl) -ListId $listId
+        if (-not $seen.Add($key)) { throw 'Report contains duplicate target records.' }
+        [void]$siteKeys.Add((Get-ReindexSiteKey $site.SiteUrl))
         $counts[$site.Status]++
     }
-    $missing = [int]$Run.SelectedSites - $Sites.Count
-    if ($missing -lt 0) { throw 'Report contains more sites than the run selected.' }
     $completed = $counts.RequestAccepted + $counts.Skipped + $counts.Failed + $counts.Preview
-    $status = switch ($Run.ProducerStatus) {
-        'Preparing' { 'Preparing' }
-        'Failed' { 'StartFailed' }
-        'Queued' {
-            if ($completed -eq [int]$Run.SelectedSites -and $missing -eq 0) {
-                if ($counts.Failed -gt 0) { 'CompletedWithFailures' } else { 'Completed' }
-            } else { 'Running' }
-        }
-        default { throw "Unknown producer status: $($Run.ProducerStatus)" }
-    }
     return @{
         RunId = $Run.RowKey
-        Status = $status
-        SelectedSites = [int]$Run.SelectedSites
+        Status = Get-ReindexReportStatus -Run $Run -FailedSites $counts.Failed
+        SelectedSites = $siteKeys.Count
+        SelectedTargets = $Sites.Count
+        CompletedTargets = $completed
         CompletedSites = $completed
-        MissingRecords = $missing
         Counts = $counts
-        Sites = @($Sites | Sort-Object { [string]$_.SiteUrl })
+        Sites = @($Sites | Sort-Object { [string]$_.SiteUrl }, { Get-ReindexField $_ WebUrl }, { Get-ReindexField $_ ListId })
         GeneratedUtc = [DateTimeOffset]::UtcNow.ToString('o')
     }
 }
 
+function Test-ReindexReportDue {
+    <#
+    Large runs publish at most every 30 minutes because each publication reads every
+    site record; run status changes and small runs publish on every change.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][hashtable] $Run, [DateTimeOffset] $Now = [DateTimeOffset]::UtcNow)
+
+    if ([string]$Run.Status -eq 'Requested') { return $false }
+    if ((Get-ReindexField $Run ReportVersion) -eq (Get-ReindexField $Run ReportPublishedVersion)) { return $false }
+    if ((Get-ReindexField $Run ReportRunStatus) -ne [string]$Run.Status) { return $true }
+    $selected = 0
+    $targetCount = Get-ReindexField $Run SelectedTargets
+    if (-not $targetCount) { $targetCount = Get-ReindexField $Run SelectedSites }
+    [void][int]::TryParse($targetCount, [ref]$selected)
+    if ($selected -le $script:LargeRunSites) { return $true }
+    $published = [DateTimeOffset]::MinValue
+    if (-not [DateTimeOffset]::TryParse((Get-ReindexField $Run ReportPublishedUtc), [ref]$published)) { return $true }
+    return ($Now - $published) -ge $script:LargeRunInterval
+}
 function Get-ReindexField {
     # Table storage omits unset properties, so absent fields must read as empty.
     param($Entity, [string] $Name)
@@ -67,12 +103,6 @@ function Get-ReindexField {
     return ''
 }
 
-function ConvertTo-ReindexCsvCell {
-    param([string] $Value)
-    if ($Value -match '^\s*[=+\-@]' -or $Value -match '^[\t\r\n]') { return "'$Value" }
-    return $Value
-}
-
 function New-ReindexReportContent {
     [CmdletBinding()]
     param([Parameter(Mandatory)][hashtable] $Run, [Parameter(Mandatory)][hashtable] $Snapshot)
@@ -81,6 +111,11 @@ function New-ReindexReportContent {
         [pscustomobject]@{
             RunId = $Snapshot.RunId
             SiteUrl = ConvertTo-ReindexCsvCell (Get-ReindexField $site SiteUrl)
+            TargetType = if ((Get-ReindexField $site ListId)) { 'List' } else { 'Site' }
+            WebUrl = ConvertTo-ReindexCsvCell (Get-ReindexField $site WebUrl)
+            ListId = Get-ReindexField $site ListId
+            LibraryTitle = ConvertTo-ReindexCsvCell (Get-ReindexField $site LibraryTitle)
+            LibraryUrl = ConvertTo-ReindexCsvCell (Get-ReindexField $site LibraryUrl)
             Template = ConvertTo-ReindexCsvCell (Get-ReindexField $site Template)
             Outcome = Get-ReindexField $site Status
             Reason = ConvertTo-ReindexCsvCell (Get-ReindexField $site Reason)
@@ -90,25 +125,53 @@ function New-ReindexReportContent {
         }
     }
     $csv = if ($Snapshot.Sites.Count -eq 0) {
-        '"RunId","SiteUrl","Template","Outcome","Reason","Error","Attempts","UpdatedUtc"'
+        '"RunId","SiteUrl","TargetType","WebUrl","ListId","LibraryTitle","LibraryUrl","Template","Outcome","Reason","Error","Attempts","UpdatedUtc"'
     } else {
         ($rows | ConvertTo-Csv -NoTypeInformation) -join "`r`n"
     }
     $html = [Text.StringBuilder]::new()
     [void]$html.AppendLine('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>SharePoint reindex report</title><style>body{font-family:Segoe UI,Arial,sans-serif;margin:2rem}table{border-collapse:collapse;width:100%}th,td{border:1px solid #ccc;padding:.5rem;text-align:left;overflow-wrap:anywhere}th{background:#eee}</style></head><body>')
     [void]$html.AppendLine("<h1>SharePoint reindex report</h1><p>Run: $([Net.WebUtility]::HtmlEncode($Snapshot.RunId))</p>")
-    [void]$html.AppendLine("<p>Status: $($Snapshot.Status) | Processed: $($Snapshot.CompletedSites) / $($Snapshot.SelectedSites)</p>")
-    [void]$html.AppendLine("<p>Accepted: $($Snapshot.Counts.RequestAccepted) | Skipped: $($Snapshot.Counts.Skipped) | Failed: $($Snapshot.Counts.Failed) | Preview: $($Snapshot.Counts.Preview) | Pending: $($Snapshot.Counts.Pending) | Processing: $($Snapshot.Counts.Processing) | Missing records: $($Snapshot.MissingRecords)</p>")
-    [void]$html.AppendLine("<p>Generated (UTC): $($Snapshot.GeneratedUtc). Download again for updated progress.</p>")
-    [void]$html.AppendLine('<p>An accepted request does not mean indexing has finished. Pending work may be paused, awaiting retry, or expired; an empty queue does not establish completion.</p>')
-    if ($Run.ProducerStatus -eq 'Failed') {
-        [void]$html.AppendLine("<p>Start failure: $([Net.WebUtility]::HtmlEncode((Get-ReindexField $Run ProducerError)))</p>")
+    $previewReport = (Get-ReindexField $Run TestMode) -eq 'True'
+    if ($previewReport) {
+        [void]$html.AppendLine('<p><strong>Preview run: no reindex requests are submitted.</strong> Library names and URLs are resolved when the worker checks each target. Pending targets have not been checked yet.</p>')
     }
-    [void]$html.AppendLine("<p><a href=`"$([Net.WebUtility]::HtmlEncode((Get-ReindexField $Run CsvReportUrl)))`">Download CSV</a></p><table><thead><tr><th>Site URL</th><th>Template</th><th>Outcome</th><th>Reason</th><th>Error</th><th>Attempts</th><th>Updated (UTC)</th></tr></thead><tbody>")
-    foreach ($site in $Snapshot.Sites) {
+    [void]$html.AppendLine("<p>Status: $($Snapshot.Status) | Processed targets: $($Snapshot.CompletedTargets) / $($Snapshot.SelectedTargets) | Site collections: $($Snapshot.SelectedSites)</p>")
+    [void]$html.AppendLine("<p>Accepted: $($Snapshot.Counts.RequestAccepted) | Skipped: $($Snapshot.Counts.Skipped) | Failed: $($Snapshot.Counts.Failed) | Preview: $($Snapshot.Counts.Preview) | Pending: $($Snapshot.Counts.Pending) | Processing: $($Snapshot.Counts.Processing)</p>")
+    [void]$html.AppendLine("<p>Generated (UTC): $($Snapshot.GeneratedUtc). Download again for updated progress.</p>")
+    [void]$html.AppendLine('<p>An accepted request does not mean indexing has finished. Pending targets may be waiting for their turn, awaiting a retry, or held by a paused or stopped run.</p>')
+    if ((Get-ReindexField $Run SearchQuery)) {
+        [void]$html.AppendLine("<p>Search query: $([Net.WebUtility]::HtmlEncode((Get-ReindexField $Run SearchQuery))) | Collapse: $([Net.WebUtility]::HtmlEncode((Get-ReindexField $Run CollapseSpecification)))</p>")
+    }
+    if ($Snapshot.Status -eq 'Failed') {
+        [void]$html.AppendLine("<p>Run failure: $([Net.WebUtility]::HtmlEncode((Get-ReindexField $Run StatusError)))</p>")
+    }
+    # Preview reports show matched targets, not just problems. CSV always has every target.
+    $listed = @($Snapshot.Sites)
+    if ($listed.Count -gt $script:HtmlRowLimit) {
+        $candidates = if ($previewReport) { $listed }
+            else { @($listed | Where-Object { $_.Status -in @('Failed', 'Skipped') }) }
+        $listed = @($candidates | Select-Object -First $script:HtmlRowLimit)
+        $description = if ($previewReport) { 'matched targets' } else { 'failed or skipped targets' }
+        [void]$html.AppendLine("<p>This run has $($Snapshot.Sites.Count) targets. Showing $($listed.Count) of $($candidates.Count) $description; download the CSV for every target.</p>")
+    }
+    [void]$html.AppendLine("<p><a href=`"$([Net.WebUtility]::HtmlEncode((Get-ReindexField $Run CsvReportUrl)))`">Download CSV</a></p><table><thead><tr><th>Site URL</th><th>Owning web URL</th><th>List ID (blank for site targets)</th><th>Library name</th><th>Library URL</th><th>Template</th><th>Outcome</th><th>Reason</th><th>Error</th><th>Attempts</th><th>Updated (UTC)</th></tr></thead><tbody>")
+    foreach ($site in $listed) {
         [void]$html.Append('<tr>')
-        foreach ($field in @('SiteUrl', 'Template', 'Status', 'Reason', 'ErrorMessage', 'Attempts', 'UpdatedUtc')) {
-            [void]$html.Append("<td>$([Net.WebUtility]::HtmlEncode((Get-ReindexField $site $field)))</td>")
+        foreach ($field in @('SiteUrl', 'WebUrl', 'ListId', 'LibraryTitle', 'LibraryUrl', 'Template', 'Status', 'Reason', 'ErrorMessage', 'Attempts', 'UpdatedUtc')) {
+            $value = Get-ReindexField $site $field
+            if ($field -eq 'LibraryUrl' -and $value) {
+                $url = Get-ReindexReportDestination -Url $value -TenantHost ([uri]$site.SiteUrl).Host
+                $web = $null
+                if (-not [uri]::TryCreate((Get-ReindexField $site WebUrl), [UriKind]::Absolute, [ref]$web) -or
+                    -not $url.StartsWith($web.AbsoluteUri.TrimEnd('/') + '/', [StringComparison]::OrdinalIgnoreCase)) {
+                    throw 'Report contains a library URL outside its owning web.'
+                }
+                $encoded = [Net.WebUtility]::HtmlEncode($url)
+                [void]$html.Append("<td><a href=`"$encoded`">$encoded</a></td>")
+            } else {
+                [void]$html.Append("<td>$([Net.WebUtility]::HtmlEncode($value))</td>")
+            }
         }
         [void]$html.AppendLine('</tr>')
     }
@@ -136,8 +199,12 @@ function Publish-ReindexReport {
         -UserAssignedManagedIdentityClientId $env:REINDEX_MANAGED_IDENTITY_CLIENT_ID -ReturnConnection -ErrorAction Stop
     if ($null -eq $connection) { throw 'Connect-PnPOnline returned no report connection.' }
     $destinationPath = [uri]::UnescapeDataString(([uri]$destination).AbsolutePath)
-    $folder = Get-PnPFolder -Url $destinationPath -Connection $connection -ErrorAction Stop
-    if ($null -eq $folder) { throw 'Report destination folder does not exist.' }
+    try {
+        $folder = Get-PnPFolder -Url $destinationPath -Connection $connection -ErrorAction Stop
+    } catch {
+        if ((Get-ReindexErrorInfo -ErrorRecord $_).StatusCode -eq 404) { $folder = $null } else { throw }
+    }
+    if ($null -eq $folder) { throw [ArgumentException]::new('Report destination folder does not exist.') }
     $relativePath = $destinationPath.Substring([uri]::UnescapeDataString($siteUri.AbsolutePath).TrimEnd('/').Length).TrimStart('/')
     $reportPath = "$relativePath/ReindexReports/$runId"
     $reportFolder = Resolve-PnPFolder -SiteRelativePath $reportPath -Connection $connection -ErrorAction Stop
@@ -148,8 +215,9 @@ function Publish-ReindexReport {
         ReportPublishedVersion = $Run.ReportVersion
         ReportPublishedUtc = $snapshot.GeneratedUtc
         ReportStatus = $snapshot.Status
+        ReportRunStatus = [string]$Run.Status
         ReportError = ''
     }
 }
 
-Export-ModuleMember -Function Get-ReindexReportSite, Get-ReindexReportSnapshot, New-ReindexReportContent, Publish-ReindexReport
+Export-ModuleMember -Function Get-ReindexReportSite, Get-ReindexReportSnapshot, Test-ReindexReportDue, New-ReindexReportContent, Publish-ReindexReport

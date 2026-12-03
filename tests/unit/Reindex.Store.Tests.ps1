@@ -50,4 +50,50 @@ Describe 'Table progress store' {
             -not ($Body | ConvertFrom-Json -AsHashtable).ContainsKey('ErrorMessage')
         }
     }
+
+    It 'rejects a conditional update without an ETag' {
+        Mock Invoke-RestMethod -ModuleName Reindex.Store {}
+        { Set-ReindexRun -Client $client -RunId ([guid]::NewGuid()) -Values @{ Status = 'Stopped' } -IfMatch '' } |
+            Should -Throw '*nonempty ETag*'
+        Should -Invoke Invoke-RestMethod -ModuleName Reindex.Store -Times 0
+    }
+
+    It 'passes an ETag through to a conditional update' {
+        Mock Invoke-RestMethod -ModuleName Reindex.Store {}
+        Set-ReindexRun -Client $client -RunId ([guid]::NewGuid()) -Values @{ Status = 'Stopped' } -IfMatch 'W/"etag"'
+        Should -Invoke Invoke-RestMethod -ModuleName Reindex.Store -Times 1 -Exactly -ParameterFilter {
+            $Headers['If-Match'] -eq 'W/"etag"'
+        }
+    }
+
+    It 'rejects a batch response missing an operation result' {
+        Mock Invoke-WebRequest -ModuleName Reindex.Store {
+            [pscustomobject]@{ StatusCode = 202; Content = 'HTTP/1.1 204 No Content' }
+        }
+        $rows = @(@{ RowKey = 'a' }, @{ RowKey = 'b' })
+        { Set-ReindexTableEntityBatch -Client $client -Table ReindexSites -PartitionKey 'run' -Entities $rows } |
+            Should -Throw '*batch write failed*'
+    }
+
+    It 'persists separate progress rows for different lists in the same site' {
+        $script:storedWrites = [Collections.Generic.List[object]]::new()
+        Mock Invoke-RestMethod -ModuleName Reindex.Store {
+            $storedWrites.Add(@{ Uri = [string]$Uri; Values = ($Body | ConvertFrom-Json -AsHashtable) })
+        }
+        $runId = [guid]::NewGuid()
+        $firstList = [guid]::NewGuid().ToString()
+        $secondList = [guid]::NewGuid().ToString()
+        foreach ($id in @($firstList, $secondList)) {
+            Set-ReindexSiteProgress -Client $client -RunId $runId -SiteUrl 'https://contoso.sharepoint.com/sites/a' `
+                -WebUrl 'https://contoso.sharepoint.com/sites/a/sub' -ListId $id -Status RequestAccepted `
+                -LibraryTitle "Library $id" -LibraryUrl "https://contoso.sharepoint.com/sites/a/sub/Lists/$id" -SkipReportVersion
+        }
+        $storedWrites.Count | Should -Be 2
+        $storedWrites[0].Uri | Should -Not -Be $storedWrites[1].Uri
+        $storedWrites[0].Values.ListId | Should -Be $firstList
+        $storedWrites[1].Values.ListId | Should -Be $secondList
+        $storedWrites[0].Values.WebUrl | Should -Be 'https://contoso.sharepoint.com/sites/a/sub'
+        $storedWrites[0].Values.LibraryTitle | Should -Be "Library $firstList"
+        $storedWrites[0].Values.LibraryUrl | Should -Be "https://contoso.sharepoint.com/sites/a/sub/Lists/$firstList"
+    }
 }
