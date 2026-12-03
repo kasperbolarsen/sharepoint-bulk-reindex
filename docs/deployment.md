@@ -234,6 +234,11 @@ set the new disable setting to `true`; keep it disabled until intentionally
 enabling processing. The timer schedule, work storage and reindex behavior are
 unchanged.
 
+On Windows, use `--settings @appsettings.json` for settings containing regular
+expression metacharacters such as `^` and `|`; passing them inline through
+`az.cmd` can alter the value. Read the settings back and verify exact values
+before enabling processing.
+
 ## 6. Grant SharePoint access
 
 **Azure RBAC does not grant SharePoint access.** An authorized Entra administrator
@@ -297,13 +302,28 @@ all three tables, function registration and host readiness were verified.
 Search-only CSV preview has returned HTTP 200 without creating a run.
 The shared preview/full-run search pager is deployed, and its preview returned
 HTTP 200 with the same two list IDs as the previously verified preview.
-No search-based reindex run has been executed there yet. The 126 focused checks pass;
+The renamed worker and legacy report compatibility guard are deployed.
+A live search-selected run subsequently completed with two library reindex
+requests accepted, matching the preview identities. Final CSV/HTML reports were
+published, and no work remained. Acceptance does not prove completed indexing.
+All five functions were disabled again, with `REINDEX_TEST_MODE=true` and the
+original site filter, site limit, tick limit and tick budget restored.
+The 126 focused checks pass;
 69 legacy redesign test failures remain unresolved.
 The numbered preview instructions below describe the earlier site-queue
 implementation. Do not mix the new function code with that older infrastructure.
 The report publisher logs and skips legacy run records that contain
 `ProducerStatus` but no asynchronous `Status`; their existing reports are
 retained, and they do not block reporting for new runs.
+
+**Tick budget:** the worker's budget includes module loading and connection
+setup. In this environment, setup exceeded the default 45-second budget,
+causing ticks to start no work. That attempt was stopped before any reindex
+requests. Live verification used a temporary 240-second budget while retaining
+one target per tick; the original 45-second setting was restored afterward.
+Configure an adequate budget before enabling processing again and monitor
+actual startup/connection time. Raising the budget does not increase worker
+concurrency.
 
 The new flow requires `reindex-discovery`, `reindex-discovery-poison`,
 `ReindexWork`, and the `DiscoverReindexSites` function in addition to the worker

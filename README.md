@@ -109,14 +109,19 @@ across pages; discovery also deduplicates list identities.
 **Deployment status:** the redesign's infrastructure and code have been deployed
 to the test environment, including the shared preview/full-run search pager.
 The updated preview returned HTTP 200 with the same two list IDs as the earlier
-verified preview; no reindex run was created. All five functions are disabled
-again and `REINDEX_TEST_MODE` remains true. The 126 focused checks pass,
+verified preview. The renamed worker subsequently completed a live search-selected
+run with both library reindex requests accepted and final CSV/HTML reports
+published. This confirms request acceptance, not completed SharePoint indexing.
+All five functions are disabled again and `REINDEX_TEST_MODE` remains true.
+The original site filter, site limit, tick limit and tick budget were restored.
+The 126 focused checks pass,
 but the legacy test suite still has 69 unresolved redesign failures.
 The worker is now named `ProcessIndexListsOrSites`.
 Before deploying renamed code to an existing app, follow the
 [worker rename migration](docs/deployment.md#worker-rename) to keep the new function disabled.
 The sections below describe the earlier site-queue implementation.
-See [search-run deployment notes](docs/deployment.md#search-selected-runs-redesign).
+See [search-run deployment notes](docs/deployment.md#search-selected-runs-redesign),
+including the tick-budget requirements observed during live verification.
 
 ## Functions
 
