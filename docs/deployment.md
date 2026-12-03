@@ -216,9 +216,8 @@ attached. Check the plan is Flex Consumption and the runtime is PowerShell 7.6.
 
 ### Worker rename
 
-The worker is now named `ProcessIndexListsOrSites`; this rename has not yet been
-deployed to the test environment. The function folder determines its Azure
-function name, so its disable setting must change too.
+The worker is now named `ProcessIndexListsOrSites`. The function folder determines
+its Azure function name, so its disable setting must change too.
 
 Before publishing the renamed code to an existing app, disable both names:
 
@@ -298,10 +297,13 @@ all three tables, function registration and host readiness were verified.
 Search-only CSV preview has returned HTTP 200 without creating a run.
 The shared preview/full-run search pager is deployed, and its preview returned
 HTTP 200 with the same two list IDs as the previously verified preview.
-No search-based reindex run has been executed there yet. The 124 focused checks pass;
+No search-based reindex run has been executed there yet. The 126 focused checks pass;
 69 legacy redesign test failures remain unresolved.
 The numbered preview instructions below describe the earlier site-queue
 implementation. Do not mix the new function code with that older infrastructure.
+The report publisher logs and skips legacy run records that contain
+`ProducerStatus` but no asynchronous `Status`; their existing reports are
+retained, and they do not block reporting for new runs.
 
 The new flow requires `reindex-discovery`, `reindex-discovery-poison`,
 `ReindexWork`, and the `DiscoverReindexSites` function in addition to the worker

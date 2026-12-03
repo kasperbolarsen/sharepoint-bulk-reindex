@@ -503,6 +503,24 @@ Describe 'Search run lifecycle' {
         $content.Html | Should -BeLike '*RefinableString08:*'
     }
 
+    It 'retains legacy producer-only reports without blocking new asynchronous runs' {
+        $legacyRun = $storedRun.Clone()
+        $legacyRun.Remove('Status')
+        $legacyRun.ProducerStatus = 'Queued'
+        Mock Write-Warning -ModuleName Reindex.Report {}
+        Test-ReindexReportDue -Run $legacyRun | Should -BeFalse
+        Should -Invoke Write-Warning -ModuleName Reindex.Report -Times 1 -Exactly -ParameterFilter {
+            $Message -like "*$($storedRun.RowKey)*existing reports are retained*"
+        }
+    }
+
+    It 'does not hide a malformed asynchronous record without a run status' {
+        $storedRun.Remove('Status')
+        Mock Write-Warning -ModuleName Reindex.Report {}
+        { Test-ReindexReportDue -Run $storedRun } | Should -Throw '*Status*'
+        Should -Invoke Write-Warning -ModuleName Reindex.Report -Times 0
+    }
+
     It 'uses target count rather than site count to throttle large list reports' {
         $storedRun.ReportVersion = 'new'
         $storedRun.ReportPublishedVersion = 'old'

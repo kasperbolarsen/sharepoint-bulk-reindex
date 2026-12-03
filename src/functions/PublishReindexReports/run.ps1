@@ -19,6 +19,8 @@ Preview runs also write reports. SharePoint permissions govern report access;
 HTML may download rather than render. Publication errors are logged, persisted
 when possible, and rethrown for monitoring; unchanged publication markers cause
 retry on the next tick. Queue messages are never consumed by this function.
+Legacy producer-only run records are skipped with a warning; their existing
+reports are retained rather than blocking publication for asynchronous runs.
 #>
 param($Timer)
 

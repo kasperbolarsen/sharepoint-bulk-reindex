@@ -80,6 +80,10 @@ function Test-ReindexReportDue {
     [CmdletBinding()]
     param([Parameter(Mandatory)][hashtable] $Run, [DateTimeOffset] $Now = [DateTimeOffset]::UtcNow)
 
+    if (-not $Run.ContainsKey('Status') -and $Run.ContainsKey('ProducerStatus')) {
+        Write-Warning "Legacy run $($Run.RowKey) has no asynchronous run status; its existing reports are retained."
+        return $false
+    }
     if ([string]$Run.Status -eq 'Requested') { return $false }
     if ((Get-ReindexField $Run ReportVersion) -eq (Get-ReindexField $Run ReportPublishedVersion)) { return $false }
     if ((Get-ReindexField $Run ReportRunStatus) -ne [string]$Run.Status) { return $true }
