@@ -1,6 +1,6 @@
 BeforeAll {
     $script:startScript = Join-Path $PSScriptRoot '..\..\src\functions\StartReindexRun\run.ps1'
-    $script:workerScript = Join-Path $PSScriptRoot '..\..\src\functions\ProcessReindexSite\run.ps1'
+    $script:workerScript = Join-Path $PSScriptRoot '..\..\src\functions\ProcessIndexListsOrSites\run.ps1'
     Import-Module "$PSScriptRoot\..\..\src\functions\Shared\Reindex.Queue.psm1" -Force
     Import-Module "$PSScriptRoot\..\..\src\functions\Shared\Reindex.Control.psm1" -Force
     Import-Module "$PSScriptRoot\..\..\src\functions\Shared\Reindex.Store.psm1" -Force

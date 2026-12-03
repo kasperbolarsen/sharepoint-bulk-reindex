@@ -112,6 +112,9 @@ The updated preview returned HTTP 200 with the same two list IDs as the earlier
 verified preview; no reindex run was created. All five functions are disabled
 again and `REINDEX_TEST_MODE` remains true. The 124 focused checks pass,
 but the legacy test suite still has 69 unresolved redesign failures.
+The worker rename to `ProcessIndexListsOrSites` has not yet been deployed.
+Before deploying it to an existing app, follow the
+[worker rename migration](docs/deployment.md#worker-rename) to keep the new function disabled.
 The sections below describe the earlier site-queue implementation.
 See [search-run deployment notes](docs/deployment.md#search-selected-runs-redesign).
 
@@ -127,7 +130,7 @@ OneDrive and redirect sites, but retaining matching team channel sites),
   the request's validated `ReportDestinationUrl`.
   A missing inclusion expression or an exceeded site limit fails selection
   before any messages are submitted. This function never requests reindexing.
-- [ProcessReindexSite](src/functions/ProcessReindexSite/run.ps1) runs on a
+- [ProcessIndexListsOrSites](src/functions/ProcessIndexListsOrSites/run.ps1) runs on a
   monitored UTC timer (`REINDEX_PROCESSING_SCHEDULE`, default `0 * * * * *`).
   Each execution reads at most one message, so it processes at most one site per
   minute under normal operation. It does not drain the queue in a single execution.
@@ -275,7 +278,7 @@ so `requirements.psd1` is not used.
 Once permissions and a restrictive site filter are configured, an operator
 can enable a queued preview by setting both
 `AzureWebJobs.StartReindexRun.Disabled` and
-`AzureWebJobs.ProcessReindexSite.Disabled` to `false`, and set
+`AzureWebJobs.ProcessIndexListsOrSites.Disabled` to `false`, and set
 `AzureWebJobs.PublishReindexReports.Disabled` to `false` to keep reports
 updated. Keep `REINDEX_TEST_MODE`
 set to `true`. The scripts reject missing or invalid test-mode settings.

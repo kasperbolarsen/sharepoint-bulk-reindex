@@ -36,7 +36,7 @@ flowchart LR
     subgraph Azure["Azure"]
         subgraph Functions["Azure Functions: Flex Consumption, PowerShell"]
             Start["StartReindexRun<br/>HTTP POST"]
-            Worker["ProcessReindexSite<br/>timer: one site per tick"]
+            Worker["ProcessIndexListsOrSites<br/>timer: one site per tick"]
             Publisher["PublishReindexReports<br/>timer: every five minutes"]
         end
 
@@ -100,7 +100,7 @@ flowchart LR
         subgraph Functions["Azure Functions: Flex Consumption, PowerShell"]
             Start["StartReindexRun<br/>HTTP POST; return 202"]
             Discovery["DiscoverReindexSites<br/>queue trigger"]
-            Worker["ProcessReindexSite<br/>timer; bounded work per tick"]
+            Worker["ProcessIndexListsOrSites<br/>timer; bounded work per tick"]
             Control["ControlReindexRun<br/>pause / resume / stop"]
             Publisher["PublishReindexReports<br/>timer"]
         end

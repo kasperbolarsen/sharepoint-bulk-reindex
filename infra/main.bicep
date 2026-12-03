@@ -240,7 +240,7 @@ resource app 'Microsoft.Web/sites@2024-04-01' = {
       'AzureWebJobs.StartReindexRun.Disabled': 'true'
       'AzureWebJobs.DiscoverReindexSites.Disabled': 'true'
       'AzureWebJobs.ControlReindexRun.Disabled': 'true'
-      'AzureWebJobs.ProcessReindexSite.Disabled': 'true'
+      'AzureWebJobs.ProcessIndexListsOrSites.Disabled': 'true'
       'AzureWebJobs.PublishReindexReports.Disabled': 'true'
     }
   }

@@ -21,7 +21,7 @@ REINDEX_MANAGED_IDENTITY_CLIENT_ID, REINDEX_TENANT_ADMIN_URL, REINDEX_TENANT_HOS
 and the include/exclude filters. The identity requires SharePoint
 Sites.FullControl.All and Storage Table Data Contributor on REINDEX_STORAGE_ACCOUNT.
 
-Enable AzureWebJobs.ProcessReindexSite.Disabled=false. If REINDEX_TEST_MODE or
+Enable AzureWebJobs.ProcessIndexListsOrSites.Disabled=false. If REINDEX_TEST_MODE or
 the run's TestMode is true, eligible targets are recorded as Preview without
 reindex requests. The monitored timer is a singleton within this Function App.
 Library previews perform read-only site and list lookups to verify the target

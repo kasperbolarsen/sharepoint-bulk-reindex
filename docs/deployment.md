@@ -189,7 +189,8 @@ $storageAccountName = $outputs.storageAccountName.value
 $identityPrincipalId = $outputs.managedIdentityPrincipalId.value
 ```
 
-Now deploy the code separately:
+Now deploy the code separately. For an existing app, first follow the
+[worker rename migration](#worker-rename) below.
 
 ```powershell
 .\scripts\Deploy-Functions.ps1 -FunctionAppName $functionAppName
@@ -206,12 +207,33 @@ Under Settings > Environment variables (or Configuration), verify:
 
 - `REINDEX_TEST_MODE=true`.
 - `AzureWebJobs.StartReindexRun.Disabled=true`.
-- `AzureWebJobs.ProcessReindexSite.Disabled=true`.
+- `AzureWebJobs.ProcessIndexListsOrSites.Disabled=true`.
 - `AzureWebJobs.PublishReindexReports.Disabled=true`.
 - The tenant, filters, identity client ID, and storage account are correct.
 
 Under Settings > Identity > User assigned, confirm the generated identity is
 attached. Check the plan is Flex Consumption and the runtime is PowerShell 7.6.
+
+### Worker rename
+
+The worker is now named `ProcessIndexListsOrSites`; this rename has not yet been
+deployed to the test environment. The function folder determines its Azure
+function name, so its disable setting must change too.
+
+Before publishing the renamed code to an existing app, disable both names:
+
+```powershell
+az functionapp config appsettings set --name $functionAppName --resource-group $resourceGroup `
+    --settings 'AzureWebJobs.ProcessReindexSite.Disabled=true' `
+    'AzureWebJobs.ProcessIndexListsOrSites.Disabled=true' --output none
+```
+
+Wait for the app restart to finish, then deploy the function package and confirm
+only `ProcessIndexListsOrSites` is registered as the worker. Do not rely on the
+old disable setting to disable the renamed function. Fresh Bicep deployments
+set the new disable setting to `true`; keep it disabled until intentionally
+enabling processing. The timer schedule, work storage and reindex behavior are
+unchanged.
 
 ## 6. Grant SharePoint access
 
@@ -285,7 +307,7 @@ The new flow requires `reindex-discovery`, `reindex-discovery-poison`,
 `ReindexWork`, and the `DiscoverReindexSites` function in addition to the worker
 and report publisher. Deploy infrastructure and function code separately.
 Keep `REINDEX_TEST_MODE=true` for the first validation run. Enable
-`StartReindexRun`, `DiscoverReindexSites`, `ProcessReindexSite`, and
+`StartReindexRun`, `DiscoverReindexSites`, `ProcessIndexListsOrSites`, and
 `PublishReindexReports` explicitly using their `AzureWebJobs.<name>.Disabled`
 settings; the infrastructure defaults disable them.
 
@@ -407,7 +429,7 @@ Return to your original deployment terminal. Enable discovery only:
 ```powershell
 az functionapp config appsettings set --name $functionAppName --resource-group $resourceGroup `
     --settings 'REINDEX_TEST_MODE=true' 'AzureWebJobs.StartReindexRun.Disabled=false' `
-    'AzureWebJobs.ProcessReindexSite.Disabled=true' --output none
+    'AzureWebJobs.ProcessIndexListsOrSites.Disabled=true' --output none
 ```
 
 Settings changes restart the app. Wait for it to become ready. In the portal,
@@ -446,7 +468,7 @@ Enable the worker and report publisher while keeping test mode:
 
 ```powershell
 az functionapp config appsettings set --name $functionAppName --resource-group $resourceGroup `
-    --settings 'AzureWebJobs.ProcessReindexSite.Disabled=false' `
+    --settings 'AzureWebJobs.ProcessIndexListsOrSites.Disabled=false' `
     'AzureWebJobs.PublishReindexReports.Disabled=false' --output none
 ```
 
@@ -483,7 +505,7 @@ portal **Test** action.
 ```powershell
 az functionapp config appsettings set --name $functionAppName --resource-group $resourceGroup `
     --settings 'AzureWebJobs.StartReindexRun.Disabled=true' `
-    'AzureWebJobs.ProcessReindexSite.Disabled=true' `
+    'AzureWebJobs.ProcessIndexListsOrSites.Disabled=true' `
     'AzureWebJobs.PublishReindexReports.Disabled=true' --output none
 ```
 
@@ -543,7 +565,7 @@ To recover from suspension:
 
    ```powershell
    az functionapp config appsettings set --name $functionAppName --resource-group $resourceGroup `
-       --settings 'AzureWebJobs.ProcessReindexSite.Disabled=true' --output none
+       --settings 'AzureWebJobs.ProcessIndexListsOrSites.Disabled=true' --output none
    ```
 
 2. Verify the attached managed identity, client ID, SharePoint tenant/admin URL,
@@ -588,7 +610,7 @@ To recover from suspension:
 
    ```powershell
    az functionapp config appsettings set --name $functionAppName --resource-group $resourceGroup `
-       --settings 'AzureWebJobs.ProcessReindexSite.Disabled=false' --output none
+       --settings 'AzureWebJobs.ProcessIndexListsOrSites.Disabled=false' --output none
    ```
 
    Check telemetry on the next minute tick. If authentication still fails, the

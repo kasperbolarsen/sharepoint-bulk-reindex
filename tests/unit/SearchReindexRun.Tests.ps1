@@ -1,7 +1,7 @@
 BeforeAll {
     $script:startScript = "$PSScriptRoot\..\..\src\functions\StartReindexRun\run.ps1"
     $script:discoveryScript = "$PSScriptRoot\..\..\src\functions\DiscoverReindexSites\run.ps1"
-    $script:workerScript = "$PSScriptRoot\..\..\src\functions\ProcessReindexSite\run.ps1"
+    $script:workerScript = "$PSScriptRoot\..\..\src\functions\ProcessIndexListsOrSites\run.ps1"
     foreach ($name in @('Core', 'Queue', 'Store', 'Control', 'Report', 'Search')) {
         Import-Module "$PSScriptRoot\..\..\src\functions\Shared\Reindex.$name.psm1" -Force
     }
