@@ -1,4 +1,5 @@
 src/functions/local.settings.json
 src/functions/Modules/
 infra/parameters/local.bicepparam
+infra/parameters/operator.local.bicepparam
 *.zip

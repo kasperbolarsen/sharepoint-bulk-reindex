@@ -27,7 +27,6 @@ Describe 'Search run lifecycle' {
             REINDEX_TENANT_ADMIN_URL = 'https://contoso-admin.sharepoint.com'
             REINDEX_SITE_INCLUDE_PATTERN = '/sites/'
             REINDEX_SITE_EXCLUDE_PATTERN = ''
-            REINDEX_MAX_SITES = '100'
             REINDEX_SITES_PER_TICK = '2'
             REINDEX_TICK_BUDGET_SECONDS = '240'
         }
@@ -74,7 +73,7 @@ Describe 'Search run lifecycle' {
         Mock Get-ReindexRun { $storedRun.Clone() }
         Mock Get-ReindexSearchTargets { $searchTargets }
         Mock Get-ReindexSearchPreviewCsv {
-            @{ Csv = '"Title","ListId"' + "`r`n" + '"First","' + $listA + '"' + "`r`n" + '"Second","' + $listB + '"' + "`r`n"; ResultCount = 2 }
+            @{ Csv = '"Title","ListId"' + "`r`n" + '"First","' + $listA + '"' + "`r`n" + '"Second","' + $listB + '"' + "`r`n"; ResultCount = 2; ErrorCount = 0 }
         }
         Mock Get-ReindexTableEntities {
             if ($Table -eq 'ReindexRuns') { $storedRun }
@@ -119,13 +118,23 @@ Describe 'Search run lifecycle' {
         Should -Invoke Request-PnPReIndexList -Times 0
     }
 
-    It 'returns 400 without creating work when only one search parameter is supplied' {
-        $request.Body.Remove('CollapseSpecification')
+    It 'returns 400 without creating work when collapse is supplied without a query' {
+        $request.Body.Remove('SearchQuery')
         & $startScript $request
         $responses[0].StatusCode | Should -Be 400
         Should -Invoke Set-ReindexRun -Times 0
         Should -Invoke Connect-PnPOnline -Times 0
         Should -Invoke Send-ReindexQueueMessage -Times 0
+    }
+
+    It 'starts search-selected runs without requiring a collapse specification' {
+        $request.Body.Remove('CollapseSpecification')
+        & $startScript $request
+        $responses[0].StatusCode | Should -Be 202
+        Should -Invoke Set-ReindexRun -Times 1 -Exactly -ParameterFilter {
+            $Values.TargetType -eq 'List' -and $Values.SearchQuery -eq 'RefinableString08:*' -and
+            -not $Values.ContainsKey('CollapseSpecification')
+        }
     }
 
     It 'keeps site discovery optional when search criteria are omitted' {
@@ -158,6 +167,8 @@ Describe 'Search run lifecycle' {
         @($responses[0].Body | ConvertFrom-Csv).ListId | Should -Be @($listA, $listB)
         $responses[0].Headers['Content-Disposition'] | Should -Be 'attachment; filename="search-preview.csv"'
         $responses[0].Headers['X-Reindex-Result-Count'] | Should -Be '2'
+        $responses[0].Headers['X-Reindex-Error-Count'] | Should -Be '0'
+        $responses[0].Headers['X-Reindex-Inventory-Status'] | Should -Be 'Complete'
         $env:REINDEX_TEST_MODE | Should -Be 'false'
         Should -Invoke Request-PnPReIndexList -Times 0
         Should -Invoke Request-PnPReIndexWeb -Times 0
@@ -169,14 +180,39 @@ Describe 'Search run lifecycle' {
         Should -Invoke Send-ReindexQueueMessage -Times 0
         Should -Invoke Publish-ReindexReport -Times 0
         Should -Invoke Get-ReindexSearchPreviewCsv -Times 1 -Exactly -ParameterFilter {
-            $Query -eq 'RefinableString08:*' -and $CollapseSpecification -eq 'ListId:1'
+            $Query -eq 'RefinableString08:*' -and $CollapseSpecification -eq 'ListId:1' -and
+            $TenantHost -eq 'contoso.sharepoint.com'
         }
         Should -Invoke Connect-PnPOnline -Times 1 -Exactly -ParameterFilter { $Url -eq 'https://contoso.sharepoint.com/' }
     }
 
+    It 'marks an error-bearing preview as incomplete while returning its CSV' {
+        $request.Body.PreviewMode = $true
+        Mock Get-ReindexSearchPreviewCsv {
+            @{ Csv = '"Outcome","Error"' + "`r`n" + '"Error","invalid result"' + "`r`n"; ResultCount = 0; ErrorCount = 1 }
+        }
+        & $startScript $request
+        $responses[0].StatusCode | Should -Be 200
+        $responses[0].Headers['X-Reindex-Error-Count'] | Should -Be '1'
+        $responses[0].Headers['X-Reindex-Inventory-Status'] | Should -Be 'Incomplete'
+        $responses[0].Body | Should -BeLike '*invalid result*'
+        Should -Invoke Set-ReindexRun -Times 0
+    }
+
+    It 'returns an incomplete CSV when the search connection fails' {
+        $request.Body.PreviewMode = $true
+        Mock Connect-PnPOnline { throw 'Search connection failed' }
+        & $startScript $request
+        $responses[0].StatusCode | Should -Be 200
+        $responses[0].Headers['X-Reindex-Error-Count'] | Should -Be '1'
+        $responses[0].Headers['X-Reindex-Inventory-Status'] | Should -Be 'Incomplete'
+        $responses[0].Body | Should -BeLike '*Search connection failed*'
+        Should -Invoke Set-ReindexRun -Times 0
+    }
+
     It 'does not require a report destination, collapse specification or reindex settings for search-only preview' {
         $request.Body = @{ SearchQuery = 'RefinableString08:*'; PreviewMode = $true }
-        foreach ($name in @('REINDEX_TEST_MODE', 'REINDEX_TENANT_ADMIN_URL', 'REINDEX_SITE_INCLUDE_PATTERN', 'REINDEX_MAX_SITES')) {
+        foreach ($name in @('REINDEX_TEST_MODE', 'REINDEX_TENANT_ADMIN_URL', 'REINDEX_SITE_INCLUDE_PATTERN')) {
             [Environment]::SetEnvironmentVariable($name, $null)
         }
         & $startScript $request
@@ -247,6 +283,18 @@ Describe 'Search run lifecycle' {
         }
     }
 
+    It 'discovers saved query-only runs without requiring a legacy collapse field' {
+        $storedRun.Status = 'Discovering'
+        $storedRun.Remove('CollapseSpecification')
+        & $discoveryScript @{ RunId = $storedRun.RowKey } @{ DequeueCount = 1 }
+        Should -Invoke Get-ReindexSearchTargets -Times 1 -Exactly -ParameterFilter {
+            $Query -eq 'RefinableString08:*' -and -not $CollapseSpecification
+        }
+        Should -Invoke Set-ReindexRun -Times 1 -Exactly -ParameterFilter {
+            $Values.Status -eq 'Running' -and $Values.SelectedTargets -eq 2
+        }
+    }
+
     It 'keeps the regex safety filters after search and completes an empty selection' {
         $storedRun.Status = 'Discovering'
         $env:REINDEX_SITE_EXCLUDE_PATTERN = '/sites/a'
@@ -265,9 +313,8 @@ Describe 'Search run lifecycle' {
         Should -Invoke Set-ReindexRun -Times 0
     }
 
-    It 'rejects too many distinct matching sites before registering any work' {
+    It 'registers all selected sites without a site-count cap' {
         $storedRun.Status = 'Discovering'
-        $env:REINDEX_MAX_SITES = '1'
         $searchTargets[1].SiteUrl = 'https://contoso.sharepoint.com/sites/b'
         $searchTargets[1].WebUrl = 'https://contoso.sharepoint.com/sites/b'
         Mock Get-PnPTenantSite {
@@ -277,9 +324,9 @@ Describe 'Search run lifecycle' {
             @{ Url = $url; Template = 'STS#3' }
         }
         & $discoveryScript @{ RunId = $storedRun.RowKey } @{ DequeueCount = 1 }
-        Should -Invoke Set-ReindexTableEntityBatch -Times 0
+        Should -Invoke Set-ReindexTableEntityBatch -Times 2 -Exactly -ParameterFilter { $Entities.Count -eq 2 }
         Should -Invoke Set-ReindexRun -Times 1 -Exactly -ParameterFilter {
-            $Values.Status -eq 'Failed' -and $Values.StatusError -like '*limit of 1*'
+            $Values.Status -eq 'Running' -and $Values.SelectedSites -eq 2 -and $Values.SelectedTargets -eq 2
         }
     }
 
@@ -512,6 +559,43 @@ Describe 'Search run lifecycle' {
         Should -Invoke Write-Warning -ModuleName Reindex.Report -Times 1 -Exactly -ParameterFilter {
             $Message -like "*$($storedRun.RowKey)*existing reports are retained*"
         }
+    }
+
+    It 'publishes a compact dashboard summary with the same target counts as the reports' {
+        $rows = @($workRows | ForEach-Object { $row = $_.Clone(); $row.Status = 'RequestAccepted'; $row })
+        $rows[1].Status = 'Pending'
+        $snapshot = Get-ReindexReportSnapshot -Run $storedRun -Sites $rows
+        $content = New-ReindexReportContent -Run $storedRun -Snapshot $snapshot
+        $summary = $content.Summary | ConvertFrom-Json
+        $summary.schemaVersion | Should -Be 1
+        $summary.runId | Should -Be $storedRun.RowKey
+        $summary.selectedSites | Should -Be 1
+        $summary.selectedTargets | Should -Be 2
+        $summary.completedTargets | Should -Be 1
+        $summary.counts.RequestAccepted | Should -Be 1
+        $summary.counts.Pending | Should -Be 1
+        $summary.totalKnown | Should -BeTrue
+        ([DateTimeOffset]$summary.generatedUtc).ToUniversalTime() |
+            Should -Be ([DateTimeOffset]::Parse($snapshot.GeneratedUtc).ToUniversalTime())
+        $summary.publicationIntervalSeconds | Should -Be 300
+        $summary.PSObject.Properties.Name | Should -Not -Contain 'Sites'
+    }
+
+    It 'distinguishes discovering, paused and preview runs in the dashboard summary' {
+        $storedRun.Status = 'Discovering'
+        $storedRun.TestMode = $true
+        $content = New-ReindexReportContent -Run $storedRun -Snapshot (Get-ReindexReportSnapshot -Run $storedRun -Sites @())
+        $summary = $content.Summary | ConvertFrom-Json
+        $summary.totalKnown | Should -BeFalse
+        $summary.testMode | Should -BeTrue
+        $summary.status | Should -Be 'Discovering'
+        $storedRun.Status = 'Paused'
+        $storedRun.StatusError = 'Operator paused processing'
+        $content = New-ReindexReportContent -Run $storedRun -Snapshot (Get-ReindexReportSnapshot -Run $storedRun -Sites @())
+        $summary = $content.Summary | ConvertFrom-Json
+        $summary.status | Should -Be 'Paused'
+        $summary.totalKnown | Should -BeTrue
+        $summary.error | Should -Be 'Operator paused processing'
     }
 
     It 'does not hide a malformed asynchronous record without a run status' {

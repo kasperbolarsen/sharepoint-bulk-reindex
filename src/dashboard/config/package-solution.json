@@ -1,0 +1,45 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/spfx-build/package-solution.schema.json",
+  "solution": {
+    "name": "sharepoint-reindex-management-client-side-solution",
+    "id": "eceff980-8a6c-45b4-9bee-5f6803f3dcc1",
+    "version": "1.0.4.0",
+    "includeClientSideAssets": true,
+    "skipFeatureDeployment": true,
+    "webApiPermissionRequests": [
+      {
+        "resource": "SharePoint Reindex API",
+        "scope": "user_impersonation"
+      }
+    ],
+    "developer": {
+      "name": "",
+      "websiteUrl": "",
+      "privacyUrl": "",
+      "termsOfUseUrl": "",
+      "mpnId": "Undefined-1.24.2"
+    },
+    "metadata": {
+      "shortDescription": {
+        "default": "SharePoint reindex management"
+      },
+      "longDescription": {
+        "default": "Displays reindex progress and lets authorized administrators preview discovery and start runs."
+      },
+      "screenshotPaths": [],
+      "videoUrl": "",
+      "categories": []
+    },
+    "features": [
+      {
+        "title": "SharePoint reindex management",
+        "description": "Activates the reindex progress and discovery web parts.",
+        "id": "c1952e03-78b3-458e-95b4-ae77b04ecd3d",
+        "version": "1.0.4.0"
+      }
+    ]
+  },
+  "paths": {
+    "zippedPackage": "solution/sharepoint-reindex-management.sppkg"
+  }
+}

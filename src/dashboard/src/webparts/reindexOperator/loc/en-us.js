@@ -1,0 +1,32 @@
+define([], function() {
+  return {
+    Title: "Reindex discovery",
+    NotConfigured: "The operator API is not configured in this package.",
+    SearchNote: "Search runs as the service identity. Preview results can change before a run starts.",
+    QueryLabel: "SharePoint Search KQL",
+    DestinationLabel: "Report library or folder URL",
+    Preview: "Preview discovery",
+    Start: "Start reindex run",
+    Download: "Download preview CSV",
+    AcceptanceNote: "Accepted requests do not mean SharePoint indexing has completed.",
+    QueryRequired: "Enter a KQL query.",
+    PreviewRequired: "Enter a report destination and preview the current query first.",
+    Confirm: "Start a reindex run? Search results may have changed since preview.",
+    Previewing: "Running preview...",
+    Starting: "Submitting run...",
+    InvalidApi: "The configured operator API URL is invalid.",
+    RequestFailed: "Request failed",
+    AccessDenied: "Access denied. Please ensure you have been added to the appropriate Entra security group or otherwise granted the Reindex.Operator app role.",
+    InvalidCsv: "The server did not return a preview CSV.",
+    PreviewReady: "Preview ready. Download and review the CSV before starting a run.",
+    PreviewIncomplete: "Preview contains errors or its completeness could not be verified. Download the CSV for details; a run cannot be started.",
+    InvalidResponse: "The server response did not confirm the run. Check reports before retrying.",
+    RunRequested: "Run requested",
+    TestMode: "The run is in test mode.",
+    LiveMode: "The run is not in test mode.",
+    UnknownError: "Unknown error.",
+    PreviewFailed: "Preview failed",
+    StartFailed: "Start failed or could not be confirmed",
+    RetryWarning: "Check reports before retrying; the run may have been created."
+  };
+});

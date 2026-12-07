@@ -1,0 +1,43 @@
+define([], function() {
+  return {
+    Title: "Reindex run progress",
+    ConfigureMessage: "Edit this web part and enter the URL of the library containing the reports.",
+    PropertyPaneDescription: "Read published run reports using the viewer's SharePoint permissions. No Azure access is required.",
+    ReportSettings: "Report location",
+    LibraryLabel: "Report library URL",
+    LibraryHelp: "Full URL to the library or destination folder containing ReindexReports, not a view or sharing link. The newest run is selected automatically.",
+    SelectRun: "Run history",
+    NewestRun: "Newest run (automatic)",
+    UnavailableRun: "Selected run is no longer available",
+    NoRuns: "No run folders were found in this report library.",
+    LibraryNotFound: "The report library or its ReindexReports folder was not found. Check the library URL and report publisher.",
+    NotFound: "summary.json was not found. A new run may be awaiting its first report publication. Otherwise, check the folder URL and updated publisher deployment. Older reports are not automatically backfilled.",
+    AccessDenied: "You do not have permission to read these reports, or your SharePoint session has expired.",
+    LoadFailed: "Could not load the report summary.",
+    RunMismatch: "The summary run ID does not match the configured folder.",
+    Processed: "Processed targets",
+    Discovering: "Discovering targets. The final target count is not yet known.",
+    Accepted: "Accepted",
+    Pending: "Pending",
+    Processing: "Processing",
+    Skipped: "Skipped",
+    Failed: "Failed",
+    Preview: "Preview",
+    TestMode: "Test mode - no reindex requests",
+    Run: "Run",
+    SiteCollections: "Site collections",
+    Stale: "This snapshot is older than expected. The report publisher or worker may be disabled or delayed. This does not prove that the run has stopped.",
+    Updated: "Report last published",
+    DownloadCsv: "Download detailed CSV",
+    OpenReport: "Open HTML report",
+    Loading: "Loading report...",
+    Refresh: "Refresh",
+    OldSnapshot: "Showing the last successfully loaded snapshot.",
+    SnapshotNote: "Checks for updates every minute. Reports normally publish about every 5 minutes, or 30 minutes for runs above 5,000 targets, while the publisher is enabled. HTML reports may download instead of opening.",
+    AcceptanceNote: "Progress measures request processing, not SharePoint indexing completion. Processed includes accepted, skipped, failed and preview targets.",
+    StatusLabels: {
+      Discovering: "Discovering", Running: "Running", Paused: "Paused", Stopped: "Stopped",
+      Failed: "Run failed", Completed: "Completed", CompletedWithFailures: "Completed with failures"
+    }
+  };
+});

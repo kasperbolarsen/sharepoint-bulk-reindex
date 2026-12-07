@@ -33,10 +33,6 @@ param siteIncludePattern string = ''
 @description('Optional regular expression excluding sites.')
 param siteExcludePattern string = ''
 
-@description('Maximum number of sites that a run may select.')
-@minValue(1)
-param maxSites int = 100
-
 @description('Maximum sites the worker starts per tick. Start with 1 and increase cautiously to avoid SharePoint throttling.')
 @minValue(1)
 @maxValue(100)
@@ -232,11 +228,12 @@ resource app 'Microsoft.Web/sites@2024-04-01' = {
       REINDEX_TENANT_ADMIN_URL: tenantAdminUrl
       REINDEX_SITE_INCLUDE_PATTERN: siteIncludePattern
       REINDEX_SITE_EXCLUDE_PATTERN: siteExcludePattern
-      REINDEX_MAX_SITES: string(maxSites)
       REINDEX_PROCESSING_SCHEDULE: processingSchedule
       REINDEX_SITES_PER_TICK: string(sitesPerTick)
       REINDEX_TICK_BUDGET_SECONDS: string(tickBudgetSeconds)
       REINDEX_TEST_MODE: 'true'
+      REINDEX_SEARCH_DIAGNOSTIC_ENABLED: 'false'
+      'AzureWebJobs.InspectSearchCollapse.Disabled': 'true'
       'AzureWebJobs.StartReindexRun.Disabled': 'true'
       'AzureWebJobs.DiscoverReindexSites.Disabled': 'true'
       'AzureWebJobs.ControlReindexRun.Disabled': 'true'

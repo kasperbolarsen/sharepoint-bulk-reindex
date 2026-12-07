@@ -308,7 +308,7 @@ try {
             $operation = 'Site selection'
             $selected = @(Get-ReindexSiteSelection -Sites @(@{ Url = $siteUrl; Template = $item.Template }) `
                 -TenantHost $env:REINDEX_TENANT_HOST -IncludePattern $env:REINDEX_SITE_INCLUDE_PATTERN `
-                -ExcludePattern $env:REINDEX_SITE_EXCLUDE_PATTERN -MaxSites 1)
+                -ExcludePattern $env:REINDEX_SITE_EXCLUDE_PATTERN)
             if ($selected.Count -eq 0) {
                 Write-Warning "Run $runId skipped site ${siteUrl}: it no longer matches the site selection."
                 $operation = 'Outcome persistence'

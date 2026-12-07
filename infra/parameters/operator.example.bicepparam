@@ -1,0 +1,15 @@
+using '../operator.bicep'
+
+// Fill in these values in operator.local.bicepparam; do not deploy the example.
+param operatorFunctionAppName = 'replace-with-unique-operator-app'
+param storageAccountName = 'replacewithstorage'
+param managedIdentityName = 'replace-with-existing-identity'
+param apiClientId = '00000000-0000-0000-0000-000000000000'
+param apiAudience = 'api://00000000-0000-0000-0000-000000000000'
+param tenantId = '00000000-0000-0000-0000-000000000000'
+param sharePointOrigin = 'https://contoso.sharepoint.com'
+param tenantHost = 'contoso.sharepoint.com'
+param tenantAdminUrl = 'https://contoso-admin.sharepoint.com'
+param siteIncludePattern = '^https://contoso\\.sharepoint\\.com/sites/test-'
+param siteExcludePattern = ''
+param testMode = 'true'

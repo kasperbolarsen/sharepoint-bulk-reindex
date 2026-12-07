@@ -6,17 +6,23 @@ Discovers and registers the site collections for a requested reindex run.
 Triggered by reindex-discovery messages ({"RunId": "<guid>"}) written by
 StartReindexRun. Enumerates tenant sites once without -Detailed (URL and template
 are enough for selection; the worker checks each site's lock and archive state
-before requesting a reindex), applies REINDEX_SITE_INCLUDE_PATTERN,
-REINDEX_SITE_EXCLUDE_PATTERN and REINDEX_MAX_SITES, and writes one ReindexSites
+before requesting a reindex), applies REINDEX_SITE_INCLUDE_PATTERN and
+REINDEX_SITE_EXCLUDE_PATTERN, and writes one ReindexSites
 progress row and one ReindexWork row per site in batches of 100. The run then
 moves to Running, or Completed when nothing was selected.
-For TargetType=List, searches with the run's saved SearchQuery and
-CollapseSpecification, maps SPSiteUrl/SPWebUrl/ListId to distinct list targets,
-and applies the same site filters and distinct-site limit. Search runs never
+For TargetType=List, searches with the run's saved SearchQuery,
+maps SPSiteUrl/SPWebUrl/ListId to distinct list targets using a local hash set,
+and applies the same site filters. Search runs never
 fall back to tenant enumeration or site-level reindexing if search fails.
-Search uses the same tenant-root REST requests and 50-row collapsed pager as
-preview, without query rewriting. Exceeding StartRow 50000 fails before any
-work is registered; tenant site enumeration is unaffected by this search limit.
+Search uses the same tenant-root REST requests and 500-row uncollapsed pager as
+preview, without query rewriting. Legacy CollapseSpecification is ignored.
+Site-only rows with an empty GUID ListId, OneDrive rows, tenant /contentstorage/
+containers and subsite lists are excluded with warnings in both modes. Missing
+web URLs are checked using a root-web list lookup. Preview records individual
+result failures and continues; any search paging failure makes its inventory
+incomplete. Discovery fails before registering partial work. Exceeding
+StartRow 50000 prevents work registration; tenant site enumeration is
+unaffected by this search limit.
 
 .NOTES
 Registration uses idempotent upserts, so a retried message resumes safely. Runs
@@ -66,14 +72,10 @@ try {
     $runId = $parsedRunId.ToString()
 
     $operation = 'Configuration validation'
-    foreach ($name in @('REINDEX_MANAGED_IDENTITY_CLIENT_ID', 'REINDEX_TENANT_HOST', 'REINDEX_TENANT_ADMIN_URL', 'REINDEX_SITE_INCLUDE_PATTERN', 'REINDEX_MAX_SITES')) {
+    foreach ($name in @('REINDEX_MANAGED_IDENTITY_CLIENT_ID', 'REINDEX_TENANT_HOST', 'REINDEX_TENANT_ADMIN_URL', 'REINDEX_SITE_INCLUDE_PATTERN')) {
         if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
             throw "Required setting $name is missing."
         }
-    }
-    $maxSites = 0
-    if (-not [int]::TryParse($env:REINDEX_MAX_SITES, [ref] $maxSites) -or $maxSites -lt 1) {
-        throw 'REINDEX_MAX_SITES must be a positive integer.'
     }
 
     $operation = 'Module loading'
@@ -148,8 +150,7 @@ try {
     $operation = 'Site selection'
     try {
         $selected = @(Get-ReindexSiteSelection -Sites $sites -TenantHost $env:REINDEX_TENANT_HOST `
-            -IncludePattern $env:REINDEX_SITE_INCLUDE_PATTERN -ExcludePattern $env:REINDEX_SITE_EXCLUDE_PATTERN `
-            -MaxSites $maxSites)
+            -IncludePattern $env:REINDEX_SITE_INCLUDE_PATTERN -ExcludePattern $env:REINDEX_SITE_EXCLUDE_PATTERN)
     } catch {
         # Settings or tenant data that fail selection will fail again on retry.
         Write-Error -Message "Run $runId site selection failed; run marked Failed. $($_.Exception.Message)" -ErrorAction Continue

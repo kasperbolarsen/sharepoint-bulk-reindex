@@ -1,0 +1,22 @@
+{
+  "@microsoft/generator-sharepoint": {
+    "whichFolder": "subdir",
+    "solutionName": "reindex-dashboard",
+    "environment": "spo",
+    "useGulp": false,
+    "componentType": "webpart",
+    "template": "none",
+    "componentName": "ReindexDashboard",
+    "componentDescription": "SharePoint reindex run progress from published reports",
+    "plusBeta": false,
+    "isCreatingSolution": true,
+    "nodeVersion": "22.14.0",
+    "sdksVersions": {},
+    "version": "1.24.2",
+    "libraryName": "reindex-dashboard",
+    "libraryId": "eceff980-8a6c-45b4-9bee-5f6803f3dcc1",
+    "packageManager": "npm",
+    "solutionShortDescription": "reindex-dashboard description",
+    "skipFeatureDeployment": true
+  }
+}

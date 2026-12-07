@@ -26,6 +26,20 @@ Describe 'Library preview metadata' {
 }
 
 Describe 'Site selection' {
+    It 'excludes the tenant content-storage URL namespace without excluding similarly named sites' {
+        $sites = @(
+            @{ Url = 'https://contoso.sharepoint.com/contentstorage'; Template = 'STS#3' }
+            @{ Url = 'https://contoso.sharepoint.com/contentstorage/container'; Template = 'STS#3' }
+            @{ Url = 'https://contoso.sharepoint.com/contentstorage-other'; Template = 'STS#3' }
+            @{ Url = 'https://contoso.sharepoint.com/sites/alpha'; Template = 'STS#3' }
+        )
+        $result = @(Get-ReindexSiteSelection -Sites $sites -TenantHost 'contoso.sharepoint.com' `
+            -IncludePattern '.' -WarningAction SilentlyContinue)
+        $result.Count | Should -Be 2
+        $result.Url | Should -Contain 'https://contoso.sharepoint.com/contentstorage-other'
+        $result.Url | Should -Contain 'https://contoso.sharepoint.com/sites/alpha'
+    }
+
     It 'applies inclusion and exclusion and removes duplicate URLs' {
         $sites = @(
             @{ Url = 'https://contoso.sharepoint.com/sites/alpha'; Template = 'STS#3' }
@@ -49,13 +63,12 @@ Describe 'Site selection' {
             Should -Throw
     }
 
-    It 'fails rather than silently truncating the site selection' {
-        $sites = @(
-            @{ Url = 'https://contoso.sharepoint.com/sites/a'; Template = 'STS#3' }
-            @{ Url = 'https://contoso.sharepoint.com/sites/b'; Template = 'STS#3' }
-        )
-        { Get-ReindexSiteSelection -Sites $sites -TenantHost 'contoso.sharepoint.com' -IncludePattern '.' -MaxSites 1 } |
-            Should -Throw '*exceeds*'
+    It 'selects all matching sites without an implicit count cap' {
+        $sites = @(1..101 | ForEach-Object {
+            @{ Url = "https://contoso.sharepoint.com/sites/site$_"; Template = 'STS#3' }
+        })
+        $result = @(Get-ReindexSiteSelection -Sites $sites -TenantHost 'contoso.sharepoint.com' -IncludePattern '.')
+        $result.Count | Should -Be 101
     }
 
     It 'excludes redirect sites while retaining team channel sites' {

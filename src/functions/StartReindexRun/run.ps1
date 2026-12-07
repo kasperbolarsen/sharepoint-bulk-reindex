@@ -4,35 +4,38 @@ Starts a SharePoint reindex run or returns a search-only preview CSV.
 
 .DESCRIPTION
 Runs once per authenticated HTTP POST to /api/reindex-runs.
-PreviewMode=true executes SearchQuery with optional CollapseSpecification and
-returns every paged search row as a CSV attachment (HTTP 200). No run, storage,
-queue, SharePoint report, or library metadata lookup is involved. Only the
-supplied collapse specification groups results; no application filters or
-deduplication are applied. CSV formulas are neutralized. Paging errors, including
-SharePoint's StartRow limit, fail instead of returning partial CSV. Large
-previews remain subject to the HTTP response timeout.
+PreviewMode=true executes SearchQuery and returns one representative search row
+per distinct owning-web/list identity as a CSV attachment (HTTP 200).
+No run, storage, queue, SharePoint report, or library metadata lookup is involved.
+Server-side collapse is temporarily disabled, including when a legacy
+CollapseSpecification is supplied. OneDrive, content-storage containers,
+subsite lists, and site-only (empty GUID ListId) rows are excluded with warnings.
+When SPWebUrl is missing, the list GUID is verified in the site collection's
+root web. Per-result failures appear in CSV and processing continues; page
+failures, including the StartRow limit, yield an explicitly incomplete CSV.
+CSV formulas are neutralized. Large previews remain subject to the HTTP response timeout.
 Preview uses REST postquery with a Modern Search-style fixed QueryTemplate,
 Local SharePoint Results and the configured tenant-root managed-identity context.
 Full-run search discovery uses the same requests, connection context and pager:
-50-row collapsed pages, with no query rewriting and the same StartRow limit.
+500-row uncollapsed pages, local hash-set deduplication, no query rewriting and
+the same StartRow limit. Title/Path describe the first matching row per target.
 
 When PreviewMode is false or omitted, validates configuration and the required
 ReportDestinationUrl, registers a run, publishes an initial report, enqueues
-discovery and returns 202. SearchQuery and CollapseSpecification must both be
-supplied for search-selected runs, or both omitted for site discovery.
+discovery and returns 202. Supply SearchQuery for search-selected runs, or omit
+search criteria for site discovery. Legacy CollapseSpecification is ignored.
 REINDEX_TEST_MODE=true keeps those runs in dry-run mode independently of the
 search-only preview option. This function never requests reindexing itself.
 
 .NOTES
 Deploy with Deploy-Functions.ps1 to include PnP.PowerShell 3.5.0. Configure
 REINDEX_MANAGED_IDENTITY_CLIENT_ID, REINDEX_TENANT_ADMIN_URL, REINDEX_TENANT_HOST,
-REINDEX_SITE_INCLUDE_PATTERN, REINDEX_MAX_SITES, REINDEX_TEST_MODE, and
-REINDEX_STORAGE_ACCOUNT. The identity requires SharePoint Sites.FullControl.All,
-queue and table access.
+REINDEX_SITE_INCLUDE_PATTERN, REINDEX_TEST_MODE, and REINDEX_STORAGE_ACCOUNT.
+The identity requires SharePoint Sites.FullControl.All, queue and table access.
 
 Enable AzureWebJobs.StartReindexRun.Disabled=false to allow starts. POST with the
 function key in x-functions-key and a JSON object. Search-only preview requires
-just SearchQuery, PreviewMode=true, and optional CollapseSpecification; the
+just SearchQuery and PreviewMode=true; the
 managed identity connects to the configured tenant root site.
 Other requests require ReportDestinationUrl, an HTTPS library/folder URL in the
 configured tenant, and return RunId, TestMode, Status and report URLs.
@@ -78,7 +81,7 @@ try {
     }
     if ($body.Contains('PreviewMode') -and $body['PreviewMode']) {
         $operation = 'Search preview validation'
-        $criteria = Get-ReindexSearchCriteria -Body $body -OptionalCollapse
+        $criteria = Get-ReindexSearchCriteria -Body $body
         if ($null -eq $criteria) { throw [ArgumentException]::new('SearchQuery is required for a search-only preview.') }
         foreach ($name in @('REINDEX_MANAGED_IDENTITY_CLIENT_ID', 'REINDEX_TENANT_HOST')) {
             if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
@@ -86,15 +89,24 @@ try {
             }
         }
         $searchUrl = Get-ReindexSearchSiteUrl -TenantHost $env:REINDEX_TENANT_HOST
-        $operation = 'PnP module loading'
-        Import-Module PnP.PowerShell -RequiredVersion '3.5.0' -ErrorAction Stop
-        $operation = 'Search connection'
-        $connection = Connect-PnPOnline -Url $searchUrl -ManagedIdentity `
-            -UserAssignedManagedIdentityClientId $env:REINDEX_MANAGED_IDENTITY_CLIENT_ID -ReturnConnection -ErrorAction Stop
-        if ($null -eq $connection) { throw 'Connect-PnPOnline returned no search connection.' }
-        $operation = 'Search preview'
-        $preview = Get-ReindexSearchPreviewCsv -Query $criteria.SearchQuery `
-            -CollapseSpecification $criteria.CollapseSpecification -Connection $connection
+        $preview = $null
+        try {
+            $operation = 'PnP module loading'
+            Import-Module PnP.PowerShell -RequiredVersion '3.5.0' -ErrorAction Stop
+            $operation = 'Search connection'
+            $connection = Connect-PnPOnline -Url $searchUrl -ManagedIdentity `
+                -UserAssignedManagedIdentityClientId $env:REINDEX_MANAGED_IDENTITY_CLIENT_ID -ReturnConnection -ErrorAction Stop
+            if ($null -eq $connection) { throw 'Connect-PnPOnline returned no search connection.' }
+        } catch {
+            $detail = "$operation failed: $($_.Exception.Message)"
+            Write-Warning $detail
+            $preview = New-ReindexSearchFailurePreview -Message $detail
+        }
+        if ($null -eq $preview) {
+            $operation = 'Search preview'
+            $preview = Get-ReindexSearchPreviewCsv -Query $criteria.SearchQuery `
+                -CollapseSpecification $criteria.CollapseSpecification -Connection $connection -TenantHost $env:REINDEX_TENANT_HOST
+        }
         $operation = 'CSV response'
         Push-OutputBinding -Name Response -Value @{
             StatusCode = 200
@@ -103,10 +115,13 @@ try {
                 'Content-Disposition' = 'attachment; filename="search-preview.csv"'
                 'Cache-Control' = 'no-store'
                 'X-Reindex-Result-Count' = [string]$preview.ResultCount
+                'X-Reindex-Error-Count' = [string]$preview.ErrorCount
+                'X-Reindex-Inventory-Status' = if ($preview.ErrorCount -gt 0) { 'Incomplete' } else { 'Complete' }
+                'Access-Control-Expose-Headers' = 'X-Reindex-Result-Count, X-Reindex-Error-Count, X-Reindex-Inventory-Status'
             }
             Body = $preview.Csv
         } -ErrorAction Stop
-        Write-Information "Search-only preview returned $($preview.ResultCount) search rows; no run was created."
+        Write-Information "Search-only preview returned $($preview.ResultCount) distinct list targets and $($preview.ErrorCount) errors; no run was created."
         return
     }
 
@@ -114,14 +129,10 @@ try {
     if ($env:REINDEX_TEST_MODE -cnotin @('true', 'false')) {
         throw 'REINDEX_TEST_MODE must be explicitly set to true or false.'
     }
-    foreach ($name in @('REINDEX_MANAGED_IDENTITY_CLIENT_ID', 'REINDEX_TENANT_HOST', 'REINDEX_TENANT_ADMIN_URL', 'REINDEX_SITE_INCLUDE_PATTERN', 'REINDEX_MAX_SITES')) {
+    foreach ($name in @('REINDEX_MANAGED_IDENTITY_CLIENT_ID', 'REINDEX_TENANT_HOST', 'REINDEX_TENANT_ADMIN_URL', 'REINDEX_SITE_INCLUDE_PATTERN')) {
         if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
             throw "Required setting $name is missing."
         }
-    }
-    $maxSites = 0
-    if (-not [int]::TryParse($env:REINDEX_MAX_SITES, [ref] $maxSites) -or $maxSites -lt 1) {
-        throw 'REINDEX_MAX_SITES must be a positive integer.'
     }
     $operation = 'Report destination validation'
     if ($body['ReportDestinationUrl'] -isnot [string] -or [string]::IsNullOrWhiteSpace($body['ReportDestinationUrl'])) {
@@ -172,7 +183,9 @@ try {
     }
     if ($null -ne $criteria) {
         $run.SearchQuery = $criteria.SearchQuery
-        $run.CollapseSpecification = $criteria.CollapseSpecification
+        if (-not [string]::IsNullOrWhiteSpace($criteria.CollapseSpecification)) {
+            $run.CollapseSpecification = $criteria.CollapseSpecification
+        }
     }
     Set-ReindexRun -Client $storageClient -RunId $runId -Values $run
     $runRegistered = $true

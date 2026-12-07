@@ -1,0 +1,27 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/spfx-build/config.2.0.schema.json",
+  "version": "2.0",
+  "bundles": {
+    "reindex-dashboard-web-part": {
+      "components": [
+        {
+          "entrypoint": "./lib/webparts/reindexDashboard/ReindexDashboardWebPart.js",
+          "manifest": "./src/webparts/reindexDashboard/ReindexDashboardWebPart.manifest.json"
+        }
+      ]
+    },
+    "reindex-operator-web-part": {
+      "components": [
+        {
+          "entrypoint": "./lib/webparts/reindexOperator/ReindexOperatorWebPart.js",
+          "manifest": "./src/webparts/reindexOperator/ReindexOperatorWebPart.manifest.json"
+        }
+      ]
+    }
+  },
+  "externals": {},
+  "localizedResources": {
+    "ReindexDashboardWebPartStrings": "lib/webparts/reindexDashboard/loc/{locale}.js",
+    "ReindexOperatorWebPartStrings": "lib/webparts/reindexOperator/loc/{locale}.js"
+  }
+}

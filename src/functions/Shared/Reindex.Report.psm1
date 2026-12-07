@@ -180,7 +180,23 @@ function New-ReindexReportContent {
         [void]$html.AppendLine('</tr>')
     }
     [void]$html.AppendLine('</tbody></table></body></html>')
-    return @{ Csv = $csv + "`r`n"; Html = $html.ToString() }
+    $summary = @{
+        schemaVersion = 1
+        runId = $Snapshot.RunId
+        status = $Snapshot.Status
+        testMode = $previewReport
+        generatedUtc = $Snapshot.GeneratedUtc
+        totalKnown = $Snapshot.Status -ne 'Discovering'
+        selectedSites = $Snapshot.SelectedSites
+        selectedTargets = $Snapshot.SelectedTargets
+        completedTargets = $Snapshot.CompletedTargets
+        counts = $Snapshot.Counts
+        error = Get-ReindexField $Run StatusError
+        publicationIntervalSeconds = if ($Snapshot.SelectedTargets -gt $script:LargeRunSites) {
+            [int]$script:LargeRunInterval.TotalSeconds
+        } else { 300 }
+    } | ConvertTo-Json -Depth 3 -Compress
+    return @{ Csv = $csv + "`r`n"; Html = $html.ToString(); Summary = $summary }
 }
 
 function Publish-ReindexReport {
@@ -215,6 +231,7 @@ function Publish-ReindexReport {
     if ($null -eq $reportFolder) { throw 'Report output folder could not be resolved.' }
     Add-PnPFile -Folder $reportPath -FileName report.csv -Content $content.Csv -Connection $connection -ErrorAction Stop | Out-Null
     Add-PnPFile -Folder $reportPath -FileName report.html -Content $content.Html -Connection $connection -ErrorAction Stop | Out-Null
+    Add-PnPFile -Folder $reportPath -FileName summary.json -Content $content.Summary -Connection $connection -ErrorAction Stop | Out-Null
     Set-ReindexRun -Client $Client -RunId $runId -Values @{
         ReportPublishedVersion = $Run.ReportVersion
         ReportPublishedUtc = $snapshot.GeneratedUtc

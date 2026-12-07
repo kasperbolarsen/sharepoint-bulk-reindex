@@ -37,7 +37,6 @@ Describe 'Producer and queue worker' {
             REINDEX_TENANT_ADMIN_URL = 'https://contoso-admin.sharepoint.com'
             REINDEX_SITE_INCLUDE_PATTERN = '/sites/'
             REINDEX_SITE_EXCLUDE_PATTERN = ''
-            REINDEX_MAX_SITES = '100'
         }
         foreach ($name in $settings.Keys) {
             $previousSettings[$name] = [Environment]::GetEnvironmentVariable($name)
@@ -119,12 +118,6 @@ Describe 'Producer and queue worker' {
             ($Value.Body | ConvertFrom-Json).SelectedSites -eq 2 -and
             ($Value.Body | ConvertFrom-Json).ReportDestinationUrl -eq $request.Body.ReportDestinationUrl
         }
-    }
-
-    It 'does not enqueue anything if selection exceeds the limit' {
-        $env:REINDEX_MAX_SITES = '1'
-        { & $startScript $request } | Should -Throw '*exceeds*'
-        Should -Invoke Push-OutputBinding -Times 0
     }
 
     It 'accepts a raw JSON body and preserves the encoded library URL' {

@@ -1,0 +1,37 @@
+.reindexDashboard {
+  color: var(--bodyText, #323130);
+  background: var(--bodyBackground, #fff);
+  padding: 20px;
+  border: 1px solid #8a8886;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  h2 { margin: 0; }
+  a { color: var(--link, #005a9e); }
+  button { padding: 8px 16px; cursor: pointer; }
+  label { display: block; margin-top: 16px; }
+  select { display: block; max-width: 100%; padding: 8px; margin-top: 4px; }
+  progress { width: 100%; height: 24px; accent-color: var(--link, #005a9e); }
+}
+
+.counts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 12px;
+
+  div { border: 1px solid #8a8886; border-radius: 4px; padding: 12px; }
+  dt { font-size: 14px; }
+  dd { margin: 4px 0 0; font-size: 26px; font-weight: 600; }
+}
+
+.runId { font-size: 12px; }
+.note { font-size: 13px; }
+.error { border-inline-start: 4px solid #a4262c; padding: 10px; }
+.warning { border-inline-start: 4px solid #ca5010; padding: 10px; }

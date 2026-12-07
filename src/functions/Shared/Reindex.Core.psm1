@@ -1,5 +1,14 @@
 Set-StrictMode -Version Latest
 
+function Test-ReindexContentStorageUrl {
+    param([Parameter(Mandatory)][uri] $Uri, [Parameter(Mandatory)][string] $TenantHost)
+
+    return $Uri.IsAbsoluteUri -and $Uri.Scheme -eq 'https' -and $Uri.Host -ieq $TenantHost -and
+        $Uri.IsDefaultPort -and -not $Uri.UserInfo -and -not $Uri.Query -and -not $Uri.Fragment -and
+        ($Uri.AbsolutePath -ieq '/contentstorage' -or
+            $Uri.AbsolutePath.StartsWith('/contentstorage/', [StringComparison]::OrdinalIgnoreCase))
+}
+
 function Get-ReindexSiteSelection {
     [CmdletBinding()]
     param(
@@ -13,10 +22,7 @@ function Get-ReindexSiteSelection {
         [Parameter(Mandatory)]
         [string] $IncludePattern,
 
-        [string] $ExcludePattern,
-
-        [ValidateRange(1, 1000000)]
-        [int] $MaxSites = 100
+        [string] $ExcludePattern
     )
 
     if ([string]::IsNullOrWhiteSpace($IncludePattern)) {
@@ -57,6 +63,10 @@ function Get-ReindexSiteSelection {
         if ($uri.Host -ine $TenantHost) {
             throw "Discovery returned an invalid or unexpected site URL: $url"
         }
+        if (Test-ReindexContentStorageUrl -Uri $uri -TenantHost $TenantHost) {
+            Write-Warning "Excluded SharePoint content storage site from selection: $url"
+            continue
+        }
 
         $normalized = $uri.AbsoluteUri.TrimEnd('/')
         if (-not $include.IsMatch($normalized) -or
@@ -66,9 +76,6 @@ function Get-ReindexSiteSelection {
         }
 
         $selected.Add($site)
-        if ($selected.Count -gt $MaxSites) {
-            throw "Site selection exceeds the configured limit of $MaxSites. No work should be queued."
-        }
     }
     return $selected.ToArray()
 }
@@ -274,4 +281,4 @@ function Get-ReindexReportDestination {
     return $uri.AbsoluteUri.TrimEnd('/')
 }
 
-Export-ModuleMember -Function Get-ReindexSiteSelection, Get-ReindexSiteKey, Get-ReindexTargetKey, Get-ReindexLibraryMetadata, ConvertTo-ReindexCsvCell, Get-ReindexRunTransition, Get-ReindexSiteCandidates, Get-ReindexFailureKind, Get-ReindexSiteDisposition, Get-ReindexErrorInfo, Get-ReindexRetryTime, Get-ReindexReportDestination
+Export-ModuleMember -Function Test-ReindexContentStorageUrl, Get-ReindexSiteSelection, Get-ReindexSiteKey, Get-ReindexTargetKey, Get-ReindexLibraryMetadata, ConvertTo-ReindexCsvCell, Get-ReindexRunTransition, Get-ReindexSiteCandidates, Get-ReindexFailureKind, Get-ReindexSiteDisposition, Get-ReindexErrorInfo, Get-ReindexRetryTime, Get-ReindexReportDestination

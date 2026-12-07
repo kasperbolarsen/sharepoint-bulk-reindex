@@ -175,11 +175,20 @@ Large-run refreshes are intended to be less frequent; run status changes prompt
 a refresh. Pause and stop prevent new work from starting, but cannot undo an
 already submitted request.
 
+The installed SPFx solution also has two separate boundaries: the progress
+web part reads report files using the viewer's SharePoint permissions, while
+the operator web part calls a dedicated Function App protected by App Service
+authentication, an API audience and the `Reindex.Operator` app role. The
+operator app shares the worker's managed identity but has its own deployment
+and disabled-by-default endpoint; see the
+[operator deployment and security guide](operator-web-part.md).
+
 ## Security and deployment boundaries
 
-- The current HTTP endpoints use HTTPS and function keys. This is **not** a
-  private endpoint or an Entra-authenticated user interface; network restrictions
-  or private access require separate configuration.
+- The existing run-control HTTP endpoints use HTTPS and function keys. They are
+  not private endpoints; network restrictions or private access require
+  separate configuration. The operator endpoint is separately protected by
+  App Service authentication and its app-role authorization checks.
 - The Function App uses a user-assigned managed identity for Azure Storage and
   SharePoint access. SharePoint permissions on the destination library govern
   who can read the reports.
